@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_today_and_sync,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -36,7 +37,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.today_date";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -258,6 +259,27 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 /// Archived tasks leave the board but stay in the store, ready to restore.
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
+    Ok(())
+}
+
+/// Adds Today ("My Day") scheduling to tasks plus local sync metadata and deletion tombstones.
+fn add_today_and_sync(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        ALTER TABLE task ADD COLUMN today_date TEXT;
+        CREATE INDEX task_by_today ON task (today_date) WHERE today_date IS NOT NULL AND archived_at IS NULL;
+        CREATE TABLE sync_meta (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE sync_tombstone (
+            entity_kind TEXT NOT NULL,
+            entity_id   TEXT NOT NULL,
+            deleted_at  INTEGER NOT NULL,
+            PRIMARY KEY (entity_kind, entity_id)
+        );
+        ",
+    )?;
     Ok(())
 }
 
@@ -507,6 +529,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        today_date: row.get(17)?,
     })
 }
 
@@ -856,15 +879,16 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at, today_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             today_date = excluded.today_date",
     )?
     .execute(params![
         task.id,
@@ -882,8 +906,103 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.today_date
     ])?;
+    Ok(())
+}
+
+/// Active tasks in Today ("My Day") across all non-archived projects:
+/// - All open (non-done) tasks with `today_date IS NOT NULL` (including carried-over ones from earlier days).
+/// - Done tasks whose `today_date >= current_date` (completed today).
+pub(crate) fn today_tasks(conn: &Connection, current_date: &str) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t
+         JOIN project p ON p.id = t.project_id
+         WHERE p.archived = 0
+           AND t.archived_at IS NULL
+           AND t.today_date IS NOT NULL
+           AND (t.status != 'done' OR t.today_date >= ?1)
+         ORDER BY
+           CASE t.status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'backlog' THEN 2 ELSE 3 END,
+           t.today_date ASC,
+           t.sort_order ASC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([current_date], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Clears `today_date` on open tasks carried over from before `current_date`. Returns the number updated.
+pub(crate) fn clear_carried_over_today(conn: &Connection, current_date: &str) -> Result<u32, CoreError> {
+    let updated = conn.execute(
+        "UPDATE task SET today_date = NULL
+         WHERE today_date IS NOT NULL AND today_date < ?1 AND status != 'done' AND archived_at IS NULL",
+        [current_date],
+    )?;
+    Ok(updated as u32)
+}
+
+pub(crate) fn record_tombstone(conn: &Connection, entity_kind: &str, entity_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO sync_tombstone (entity_kind, entity_id, deleted_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (entity_kind, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+    )?
+    .execute(params![entity_kind, entity_id, now_millis()])?;
+    Ok(())
+}
+
+pub(crate) fn all_tombstones(conn: &Connection) -> Result<std::collections::BTreeMap<String, i64>, CoreError> {
+    let mut statement = conn.prepare_cached("SELECT entity_kind, entity_id, deleted_at FROM sync_tombstone")?;
+    let rows = statement.query_map([], |row| {
+        let kind: String = row.get(0)?;
+        let id: String = row.get(1)?;
+        let deleted_at: i64 = row.get(2)?;
+        Ok((format!("{kind}:{id}"), deleted_at))
+    })?;
+    let mut map = std::collections::BTreeMap::new();
+    for entry in rows {
+        let (k, v) = entry?;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+pub(crate) fn replace_tombstones(
+    conn: &Connection,
+    tombstones: &std::collections::BTreeMap<String, i64>,
+) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM sync_tombstone", [])?;
+    let mut statement =
+        conn.prepare_cached("INSERT INTO sync_tombstone (entity_kind, entity_id, deleted_at) VALUES (?1, ?2, ?3)")?;
+    for (key, &deleted_at) in tombstones {
+        if let Some((kind, id)) = key.split_once(':') {
+            statement.execute(params![kind, id, deleted_at])?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn get_sync_meta(conn: &Connection, key: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn.query_row("SELECT value FROM sync_meta WHERE key = ?1", [key], |row| row.get(0)).optional()?)
+}
+
+pub(crate) fn set_sync_meta(conn: &Connection, key: &str, value: &str) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO sync_meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )?
+    .execute(params![key, value])?;
+    Ok(())
+}
+
+pub(crate) fn delete_sync_meta(conn: &Connection, key: &str) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM sync_meta WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+pub(crate) fn clear_all_sync_meta(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM sync_meta", [])?;
     Ok(())
 }
 

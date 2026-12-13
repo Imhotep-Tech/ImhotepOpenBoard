@@ -12,11 +12,12 @@ use crate::model::{
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins,
+/// version 7 task history, version 8 archived tasks, version 9 Today ("My Day") date.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImportMode {
@@ -290,6 +291,9 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
         required_text(&task.title, "Task title").map_err(as_import_error)?;
         if let Some(due_date) = &task.due_date {
             validate_date(due_date).map_err(as_import_error)?;
+        }
+        if let Some(today_date) = &task.today_date {
+            validate_date(today_date).map_err(as_import_error)?;
         }
         if !task_ids.insert(task.id.as_str()) {
             return Err(CoreError::import(format!("Task id {} appears twice.", task.id)));

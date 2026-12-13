@@ -1,0 +1,58 @@
+# ImhotepOpenBoard Roadmap & Architecture
+
+**ImhotepOpenBoard** is a fork of [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard) maintained by **Imhotep Tech**. It preserves OpenBoard's native macOS speed, local-first SQLite core, and zero-server philosophy while adding **Today ("My Day")**, **end-to-end encrypted zero-backend GitHub sync**, a **static offline-first Web PWA**, and a **native Android app**.
+
+---
+
+## Core Design Principles
+
+- **No deployed backend & no unified database**: Devices sync asynchronously through a **private GitHub repository** via the GitHub REST API using a Personal Access Token (PAT). Works offline and across different networks even when only one device is open.
+- **End-to-end encrypted**: All synced data is encrypted client-side with **PBKDF2-HMAC-SHA256 (600,000 iterations) + AES-256-GCM** before leaving the device. GitHub only stores encrypted blobs (`openboard.enc.json`).
+- **3-way field-level merge with Conflict Resolution UI**: Each device keeps its last-synced base snapshot. Non-overlapping edits (different tasks or different fields) auto-merge cleanly; concurrent edits to the same field or delete-vs-edit conflicts pause and surface a side-by-side resolution UI.
+- **Shared Rust core everywhere**:
+  - `core/openboard-sync`: Pure Rust (no SQLite dependency) handling encryption, tombstones, and 3-way merge. Compiled natively into `openboard-core` (macOS & Android) and to **WASM** for the Web PWA.
+  - `core/` (`openboard-core`): Local SQLite, business rules, CLI/MCP, and UniFFI bindings for Swift (macOS) and Kotlin (Android).
+- **Upstream-friendly fork**: New fork capabilities live in isolated modules/directories (`core/openboard-sync/`, `core/src/sync.rs`, `web/`, `android/`, `assets/`, and dedicated Swift views) with minimal surgical edits to upstream files, so pulling updates from `igorsyrbu/openboard` stays straightforward.
+
+---
+
+## Phased Delivery Status
+
+### Phase 1: Rust Core — Today & Encrypted Sync Engine — ✅ Completed
+- [x] Standalone `openboard-sync` crate (PBKDF2-HMAC-SHA256 + AES-256-GCM envelope, deterministic snapshots, deletion tombstones, 3-way field-level merge, conflict resolution engine).
+- [x] SQLite Migration #9 (`task.today_date`, `sync_meta`, `sync_tombstone`) and Export format v9 (backward-compatible with v1–v8).
+- [x] UniFFI-exported Today APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
+- [x] 61 passing Rust tests, zero clippy warnings, clean macOS `./build.sh` release build.
+
+### Phase 2: macOS App — Today Tab, GitHub Sync & Conflict UI — 🔄 Next
+- [ ] Global **Today ("My Day")** view pinned in the sidebar (manual focus list across all projects, **"From yesterday"** carryover badge, one-click keep/remove/clear carried-over, completed-today section, keyboard shortcut & menu items).
+- [ ] Quick **Add to Today / Remove from Today** action on task cards, inspector panel, and create/edit sheet.
+- [ ] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now, and automatic background sync (launch, focus/reconnect, debounced after edits).
+- [ ] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Custom resolution.
+
+### Phase 3: Static Offline-First Web PWA (`web/`) — 📋 Planned
+- [ ] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync`).
+- [ ] Static React + TypeScript (Vite) PWA with Service Worker + IndexedDB local storage and direct GitHub API sync (deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
+- [ ] Core v1 views: Today, Projects (Kanban Board + List), Task editor with Markdown notes, Search (`⌘K`), Labels & Modules filters, Sync settings, and Conflict Resolution UI.
+
+### Phase 4: Native Android App (`android/`) — 📋 Planned
+- [ ] Native Kotlin + Jetpack Compose + Material 3 app backed by `openboard-core` via UniFFI Kotlin bindings (`cargo-ndk`).
+- [ ] Offline SQLite storage, Android Keystore for GitHub PAT & passphrase, WorkManager background sync.
+- [ ] Core v1 screens: Today, Projects (List + Board), Task detail + Markdown notes, Search, Settings/Sync, and Conflict Resolution screen.
+
+---
+
+## Staying Up to Date with Upstream
+
+This fork keeps `upstream` pointed at `https://github.com/igorsyrbu/openboard.git`. To pull in upstream improvements:
+
+```bash
+git fetch upstream
+git checkout main
+git merge upstream/main
+# Resolve any minor conflicts (usually only in MIGRATIONS or README if upstream added a schema change)
+cd core && cargo test --workspace
+./build.sh
+```
+
+> **Note on SQLite migrations:** If upstream adds a new migration to `MIGRATIONS` in `core/src/db.rs`, keep upstream's migration before fork-only migrations on fresh stores or reconcile `user_version` carefully before bumping the schema.

@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "openboard-sync"]
+
 [package]
 name = "openboard-core"
 version = "0.1.0"
@@ -18,6 +21,7 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+openboard-sync = { path = "openboard-sync" }
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
 # compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
 rusqlite = "0.43"

@@ -11,6 +11,7 @@ use crate::model::{
     validate_date,
 };
 use crate::search::{self, SearchResults};
+use crate::sync::{self, SyncConflictRecord, SyncConflictResolution, SyncMergeOutcome, SyncStatusInfo};
 use crate::transfer::{self, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
@@ -183,10 +184,14 @@ impl ProjectStore {
     }
 
     pub fn delete_label(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM label WHERE id = ?1", [&id])?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM label WHERE id = ?1", [&id])?;
         if deleted == 0 {
             return Err(CoreError::not_found(&id));
         }
+        db::record_tombstone(&transaction, "label", &id)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -226,10 +231,14 @@ impl ProjectStore {
     }
 
     pub fn delete_project(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM project WHERE id = ?1", [&id])?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM project WHERE id = ?1", [&id])?;
         if deleted == 0 {
             return Err(CoreError::not_found(&id));
         }
+        db::record_tombstone(&transaction, "project", &id)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -338,6 +347,7 @@ impl ProjectStore {
         }
         db::set_task_order(&transaction, &order)?;
         transaction.execute("DELETE FROM lane WHERE id = ?1", [&lane.id])?;
+        db::record_tombstone(&transaction, "lane", &lane.id)?;
         transaction.commit()?;
         Ok(())
     }
@@ -365,6 +375,7 @@ impl ProjectStore {
             status: TaskStatus::Todo,
             priority: Priority::NoPriority,
             due_date: None,
+            today_date: None,
             sort_order: 0,
             created_at: db::now_millis(),
             completed_at: None,
@@ -388,12 +399,15 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, cycle, and module. Lanes change through `move_task`,
-    /// labels through `set_task_labels`.
+    /// Saves title, notes, type, priority, due date, today date, cycle, and module. Lanes change
+    /// through `move_task`, labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         let title = required_text(&task.title, "Task title")?;
         if let Some(due_date) = &task.due_date {
             validate_date(due_date)?;
+        }
+        if let Some(today_date) = &task.today_date {
+            validate_date(today_date)?;
         }
         let connection = self.connection();
         let saved = db::task(&connection, &task.id)?;
@@ -413,6 +427,7 @@ impl ProjectStore {
             kind: task.kind,
             priority: task.priority,
             due_date: task.due_date,
+            today_date: task.today_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
             ..saved.clone()
@@ -420,6 +435,41 @@ impl ProjectStore {
         db::upsert_task(&connection, &edited)?;
         record_edits(&connection, &saved, &edited)?;
         Ok(edited)
+    }
+
+    /// Adds a task to Today (`Some("YYYY-MM-DD")`) or removes it from Today (`None`).
+    pub fn set_task_today(&self, id: String, today_date: Option<String>) -> Result<TaskItem, CoreError> {
+        if let Some(date) = &today_date {
+            validate_date(date)?;
+        }
+        let connection = self.connection();
+        let saved = db::task(&connection, &id)?;
+        if saved.today_date == today_date {
+            return Ok(saved);
+        }
+        let updated = TaskItem { today_date, ..saved.clone() };
+        db::upsert_task(&connection, &updated)?;
+        record(
+            &connection,
+            &id,
+            "today",
+            saved.today_date.as_deref().unwrap_or(""),
+            updated.today_date.as_deref().unwrap_or(""),
+        )?;
+        Ok(updated)
+    }
+
+    /// Tasks in Today ("My Day") across all active projects: open items in Today (including
+    /// carried-over items from earlier days) plus items completed on or after `current_date`.
+    pub fn today_tasks(&self, current_date: String) -> Result<Vec<TaskItem>, CoreError> {
+        validate_date(&current_date)?;
+        db::today_tasks(&self.connection(), &current_date)
+    }
+
+    /// Removes carried-over open tasks (`today_date < current_date`) from Today.
+    pub fn clear_carried_over_today(&self, current_date: String) -> Result<u32, CoreError> {
+        validate_date(&current_date)?;
+        db::clear_carried_over_today(&self.connection(), &current_date)
     }
 
     /// Searches every active project: projects, tasks (up to `limit`), cycles, and modules.
@@ -479,10 +529,14 @@ impl ProjectStore {
 
     /// Deletes the cycle; its tasks stay and leave the cycle.
     pub fn delete_cycle(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM cycle WHERE id = ?1", [&id])?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM cycle WHERE id = ?1", [&id])?;
         if deleted == 0 {
             return Err(CoreError::not_found(&id));
         }
+        db::record_tombstone(&transaction, "cycle", &id)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -519,10 +573,14 @@ impl ProjectStore {
 
     /// Deletes the module; its tasks stay and leave the module.
     pub fn delete_module(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM module WHERE id = ?1", [&id])?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM module WHERE id = ?1", [&id])?;
         if deleted == 0 {
             return Err(CoreError::not_found(&id));
         }
+        db::record_tombstone(&transaction, "module", &id)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -551,10 +609,14 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM task WHERE id = ?1", [&id])?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM task WHERE id = ?1", [&id])?;
         if deleted == 0 {
             return Err(CoreError::not_found(&id));
         }
+        db::record_tombstone(&transaction, "task", &id)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -580,7 +642,13 @@ impl ProjectStore {
     }
 
     pub fn unpin_item(&self, kind: PinKind, item_id: String) -> Result<(), CoreError> {
-        db::delete_pin_for_item(&self.connection(), kind, &item_id)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        if let Some(pin) = db::pin_for_item(&transaction, kind, &item_id)? {
+            db::delete_pin_for_item(&transaction, kind, &item_id)?;
+            db::record_tombstone(&transaction, "pin", &pin.id)?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -662,6 +730,50 @@ impl ProjectStore {
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
     }
+
+    pub fn sync_status(&self) -> Result<SyncStatusInfo, CoreError> {
+        sync::status(&self.connection())
+    }
+
+    /// Exports the local store as an AES-256-GCM encrypted envelope JSON string ready for initial push.
+    pub fn sync_export_encrypted(&self, passphrase: String) -> Result<String, CoreError> {
+        sync::export_encrypted(&self.connection(), &passphrase)
+    }
+
+    /// Decrypts a remote encrypted payload, runs a 3-way field-level merge against the local base
+    /// snapshot, and either applies the merged state cleanly or persists conflicts for resolution.
+    pub fn sync_merge_remote(
+        &self,
+        remote_encrypted: String,
+        remote_sha: String,
+        passphrase: String,
+    ) -> Result<SyncMergeOutcome, CoreError> {
+        sync::merge_remote(&mut self.connection(), &remote_encrypted, &remote_sha, &passphrase)
+    }
+
+    pub fn sync_pending_conflicts(&self) -> Result<Vec<SyncConflictRecord>, CoreError> {
+        sync::pending_conflicts(&self.connection())
+    }
+
+    /// Applies user conflict resolutions, updates the local store, and returns the new encrypted
+    /// payload ready to push to GitHub.
+    pub fn sync_resolve_conflicts(
+        &self,
+        resolutions: Vec<SyncConflictResolution>,
+        passphrase: String,
+    ) -> Result<String, CoreError> {
+        sync::resolve_conflicts(&mut self.connection(), &resolutions, &passphrase)
+    }
+
+    /// Records that the current store state was pushed to GitHub with `new_remote_sha`.
+    pub fn sync_mark_pushed(&self, new_remote_sha: String) -> Result<(), CoreError> {
+        sync::mark_pushed(&self.connection(), &new_remote_sha)
+    }
+
+    /// Clears local sync metadata (base snapshot, remote SHA, pending conflicts).
+    pub fn sync_reset_state(&self) -> Result<(), CoreError> {
+        sync::reset_state(&self.connection())
+    }
 }
 
 impl ProjectStore {
@@ -726,6 +838,15 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             "due date",
             saved.due_date.as_deref().unwrap_or(""),
             edited.due_date.as_deref().unwrap_or(""),
+        )?;
+    }
+    if saved.today_date != edited.today_date {
+        record(
+            connection,
+            id,
+            "today",
+            saved.today_date.as_deref().unwrap_or(""),
+            edited.today_date.as_deref().unwrap_or(""),
         )?;
     }
     if saved.module_id != edited.module_id {
@@ -1494,5 +1615,126 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn today_tasks_carry_over_and_clear() {
+        let store = store();
+        let project = store.create_project("Work".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let done = lane(&store, &project, TaskStatus::Done);
+
+        let carried = store.create_task(todo.id.clone(), "Carried over".into(), false).unwrap();
+        let today = store.create_task(todo.id.clone(), "Added today".into(), false).unwrap();
+        let done_yesterday = store.create_task(done.id.clone(), "Done yesterday".into(), false).unwrap();
+        let done_today = store.create_task(done.id.clone(), "Done today".into(), false).unwrap();
+        let backlog_only = store.create_task(todo.id.clone(), "Not in today".into(), false).unwrap();
+
+        store.set_task_today(carried.id.clone(), Some("2026-12-12".into())).unwrap();
+        store.set_task_today(today.id.clone(), Some("2026-12-13".into())).unwrap();
+        store.set_task_today(done_yesterday.id.clone(), Some("2026-12-12".into())).unwrap();
+        store.set_task_today(done_today.id.clone(), Some("2026-12-13".into())).unwrap();
+        let _ = backlog_only;
+
+        let titles = |tasks: Vec<TaskItem>| tasks.into_iter().map(|t| t.title).collect::<Vec<_>>();
+        // Open carried-over + open today + done today; excludes done yesterday and non-today tasks.
+        assert_eq!(
+            titles(store.today_tasks("2026-12-13".into()).unwrap()),
+            ["Carried over", "Added today", "Done today"]
+        );
+
+        // Clearing carried over removes only open items with today_date < current_date.
+        let cleared = store.clear_carried_over_today("2026-12-13".into()).unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(titles(store.today_tasks("2026-12-13".into()).unwrap()), ["Added today", "Done today"]);
+    }
+
+    #[test]
+    fn two_device_encrypted_sync_auto_merges_and_resolves_conflicts() {
+        use crate::sync::{SyncConflictChoice, SyncConflictResolution};
+
+        let mac = store();
+        let phone = store();
+        let pass = "super-secret-passphrase".to_string();
+
+        // 1. Mac creates a project & task, pushes initial encrypted snapshot.
+        let project = mac.create_project("Personal".into()).unwrap();
+        let todo = lane(&mac, &project, TaskStatus::Todo);
+        let task = mac.create_task(todo.id.clone(), "Buy groceries".into(), false).unwrap();
+
+        let initial_blob = mac.sync_export_encrypted(pass.clone()).unwrap();
+        mac.sync_mark_pushed("sha-1".into()).unwrap();
+        assert!(!mac.sync_status().unwrap().local_dirty);
+
+        // 2. Phone pulls initial blob.
+        let phone_pull = phone.sync_merge_remote(initial_blob, "sha-1".into(), pass.clone()).unwrap();
+        assert!(!phone_pull.has_conflicts);
+        assert!(!phone_pull.needs_push);
+        assert_eq!(phone.tasks(project.id.clone()).unwrap().len(), 1);
+
+        // 3. Offline non-overlapping edits: Mac adds to Today; Phone changes priority & notes.
+        mac.set_task_today(task.id.clone(), Some("2026-12-13".into())).unwrap();
+        let mut phone_task = phone.tasks(project.id.clone()).unwrap().remove(0);
+        phone_task.priority = Priority::High;
+        phone_task.notes = "Milk and eggs".into();
+        phone.update_task(phone_task).unwrap();
+
+        // Mac pushes sha-2.
+        let mac_blob = mac.sync_export_encrypted(pass.clone()).unwrap();
+        mac.sync_mark_pushed("sha-2".into()).unwrap();
+
+        // Phone pulls sha-2 -> auto-merges cleanly and produces sha-3 payload!
+        let phone_merge = phone.sync_merge_remote(mac_blob, "sha-2".into(), pass.clone()).unwrap();
+        assert!(!phone_merge.has_conflicts);
+        assert!(phone_merge.needs_push);
+        let merged_blob = phone_merge.encrypted_payload.unwrap();
+        phone.sync_mark_pushed("sha-3".into()).unwrap();
+
+        let merged_task = phone.tasks(project.id.clone()).unwrap().remove(0);
+        assert_eq!(merged_task.today_date.as_deref(), Some("2026-12-13"));
+        assert_eq!(merged_task.priority, Priority::High);
+        assert_eq!(merged_task.notes, "Milk and eggs");
+
+        // Mac pulls sha-3 so both are at sha-3.
+        let mac_pull = mac.sync_merge_remote(merged_blob, "sha-3".into(), pass.clone()).unwrap();
+        assert!(!mac_pull.has_conflicts);
+        assert!(!mac_pull.needs_push);
+
+        // 4. Conflicting offline edits on the same field (title).
+        let mut mac_t = mac.tasks(project.id.clone()).unwrap().remove(0);
+        mac_t.title = "Buy groceries at Trader Joe's".into();
+        mac.update_task(mac_t).unwrap();
+
+        let mut phone_t = phone.tasks(project.id.clone()).unwrap().remove(0);
+        phone_t.title = "Buy organic groceries".into();
+        phone.update_task(phone_t).unwrap();
+
+        let phone_conflict_blob = phone.sync_export_encrypted(pass.clone()).unwrap();
+        phone.sync_mark_pushed("sha-4".into()).unwrap();
+
+        let mac_conflict = mac.sync_merge_remote(phone_conflict_blob, "sha-4".into(), pass.clone()).unwrap();
+        assert!(mac_conflict.has_conflicts);
+        assert_eq!(mac_conflict.conflicts.len(), 1);
+        assert!(mac.sync_status().unwrap().has_pending_conflicts);
+        assert_eq!(mac.sync_pending_conflicts().unwrap().len(), 1);
+
+        // Resolve using custom text and push sha-5.
+        let resolved_blob = mac
+            .sync_resolve_conflicts(
+                vec![SyncConflictResolution {
+                    conflict_id: mac_conflict.conflicts[0].id.clone(),
+                    choice: SyncConflictChoice::UseCustom { value: "Buy organic groceries at Trader Joe's".into() },
+                }],
+                pass.clone(),
+            )
+            .unwrap();
+        mac.sync_mark_pushed("sha-5".into()).unwrap();
+        assert!(!mac.sync_status().unwrap().has_pending_conflicts);
+        assert_eq!(mac.tasks(project.id.clone()).unwrap()[0].title, "Buy organic groceries at Trader Joe's");
+
+        // Phone pulls sha-5 cleanly.
+        let phone_final = phone.sync_merge_remote(resolved_blob, "sha-5".into(), pass).unwrap();
+        assert!(!phone_final.has_conflicts);
+        assert_eq!(phone.tasks(project.id.clone()).unwrap()[0].title, "Buy organic groceries at Trader Joe's");
     }
 }

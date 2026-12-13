@@ -209,6 +209,9 @@ pub struct TaskItem {
     /// Calendar date as `YYYY-MM-DD`, with no time zone.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// Calendar date (`YYYY-MM-DD`) when the task was added to Today ("My Day").
+    #[serde(default)]
+    pub today_date: Option<String>,
     pub sort_order: i64,
     pub created_at: i64,
     #[serde(default)]

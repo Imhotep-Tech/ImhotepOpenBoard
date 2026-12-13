@@ -8,6 +8,8 @@ pub enum CoreError {
     InvalidInput { message: String },
     #[error("{message}")]
     Import { message: String },
+    #[error("{message}")]
+    Sync { message: String },
 }
 
 impl CoreError {
@@ -19,8 +21,18 @@ impl CoreError {
         Self::Import { message: message.into() }
     }
 
+    pub(crate) fn sync(message: impl Into<String>) -> Self {
+        Self::Sync { message: message.into() }
+    }
+
     pub(crate) fn not_found(id: &str) -> Self {
         Self::NotFound { id: id.to_string() }
+    }
+}
+
+impl From<openboard_sync::SyncError> for CoreError {
+    fn from(error: openboard_sync::SyncError) -> Self {
+        Self::Sync { message: error.to_string() }
     }
 }
 

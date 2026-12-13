@@ -1,16 +1,18 @@
 <p align="center">
-  <img src="site/shared/icons/columns-light.png" alt="" width="96" height="96">
+  <img src="assets/imhotep-openboard-logo.png" alt="ImhotepOpenBoard by Imhotep Tech" width="112" height="112">
 </p>
 
-<h1 align="center">OpenBoard</h1>
+<h1 align="center">ImhotepOpenBoard</h1>
 
-<p align="center"><b>Plan. Organize. Execute.</b><br>
-A small, native project manager for one person, on your Mac, with room for your AI agents.</p>
+<p align="center"><b>Plan. Organize. Execute — everywhere, offline-first, with zero backend.</b><br>
+An <a href="https://github.com/Imhotep-Tech">Imhotep Tech</a> fork of <a href="https://github.com/igorsyrbu/openboard">OpenBoard</a> adding <b>Today ("My Day")</b>, <b>end-to-end encrypted GitHub sync</b>, a <b>static Web PWA</b>, and a <b>native Android app</b>.</p>
 
 <p align="center">
-  <a href="https://github.com/igorsyrbu/openboard/releases/latest/download/OpenBoard.dmg">Download for Mac</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="https://igorsyrbu.github.io/openboard/">Website</a>
+  <a href="ROADMAP.md">Fork Roadmap &amp; Status</a> ·
+  <a href="#what-this-fork-adds">What This Fork Adds</a> ·
+  <a href="#build-from-source">Build &amp; Test Locally</a> ·
+  <a href="#staying-up-to-date-with-upstream">Upstream Sync</a> ·
+  <a href="https://github.com/igorsyrbu/openboard">Original OpenBoard</a>
 </p>
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
@@ -25,7 +27,18 @@ JSON whenever you like.
 Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
 then CPU and memory a minute after launch with the window open.
 
-## Features
+## What This Fork Adds
+
+ImhotepOpenBoard builds on [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard) while keeping its native speed, local SQLite storage, and zero-server philosophy:
+
+- **Today ("My Day")** *(Core ✅, UI 🔄)*: A global manual focus list across all projects. Unfinished items carry over to the next morning with a subtle **"From yesterday"** badge until completed or cleared.
+- **Zero-Backend End-to-End Encrypted Sync** *(Core ✅, UI 🔄)*: Syncs asynchronously across Mac, Android, and Web through your own **private GitHub repository** (no deployed backend or unified database). All data is encrypted client-side with **PBKDF2-HMAC-SHA256 + AES-256-GCM** and merged via a **3-way field-level merge engine** (`core/openboard-sync/`) that auto-merges non-overlapping edits and surfaces true conflicts in a side-by-side resolution UI.
+- **Static Offline-First Web PWA** *(Planned)*: Static React + TypeScript (Vite) PWA using IndexedDB + `openboard-sync` compiled to WASM.
+- **Native Android App** *(Planned)*: Native Kotlin + Jetpack Compose app powered by `openboard-core` via UniFFI.
+
+See **[ROADMAP.md](ROADMAP.md)** for the full architecture and phase-by-phase progress.
+
+## Features (from OpenBoard)
 
 - **Kanban or List.** Backlog as the first column, your own lanes after it. Drag a card and the
   lane makes room; ⌘] and ⌘[ move it a lane, ⌘↩ marks it done.
@@ -74,8 +87,8 @@ Requirements: macOS 15 or later, the Xcode Command Line Tools (`xcode-select --i
 Rust (`brew install rustup && rustup default stable`). Xcode itself isn't needed.
 
 ```bash
-git clone https://github.com/igorsyrbu/openboard
-cd openboard
+git clone https://github.com/Imhotep-Tech/ImhotepOpenBoard
+cd ImhotepOpenBoard
 ./build.sh --open
 ```
 
@@ -83,6 +96,34 @@ This builds the Rust core, generates the Swift bindings, builds the app, install
 `~/Applications/OpenBoard.app`, and links the agent command to `~/.local/bin/openboard`.
 `./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
+
+### Development & testing
+
+```bash
+# Run all Rust core & sync tests, clippy, and formatting checks
+cd core
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Run the macOS app against a safe throwaway /tmp database with sample data
+rm -f /tmp/openboard-dev.sqlite*
+APP_STORE=/tmp/openboard-dev.sqlite APP_SEED=1 ~/Applications/OpenBoard.app/Contents/MacOS/OpenBoard
+```
+
+## Staying up to date with upstream
+
+This fork keeps new code in additive modules (`core/openboard-sync/`, `core/src/sync.rs`, `web/`,
+`android/`, `assets/`) and avoids renaming internal identifiers so upstream merges stay clean:
+
+```bash
+git remote add upstream https://github.com/igorsyrbu/openboard.git   # once
+git fetch upstream
+git checkout main
+git merge upstream/main
+cd core && cargo test --workspace
+./build.sh
+```
 
 ## Agents
 

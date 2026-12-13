@@ -36,7 +36,7 @@ extension Error {
     var userMessage: String {
         guard let error = self as? CoreError else { return localizedDescription }
         return switch error {
-        case .Storage(let message), .InvalidInput(let message), .Import(let message): message
+        case .Storage(let message), .InvalidInput(let message), .Import(let message), .Sync(let message): message
         case .NotFound: "That item no longer exists."
         }
     }

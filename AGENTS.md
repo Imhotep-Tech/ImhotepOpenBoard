@@ -114,3 +114,18 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 - Every action has a menu item and a keyboard shortcut (`AppCommands.swift`). ⌘S is our own Hide Sidebar item (no `SidebarCommands()`: there is no split view). SwiftUI re-reads `Commands` only when AppKit updates the menus (before a real key press or when a menu opens); `tools/snap.sh` presses shortcuts through the menu after forcing that update and logs `SHORTCUT`, `SEARCH`, `NEWPROJECT`, `PROJECTMENU`, `PROJECTLIST`, `PINS`, `COMMAND`, `RENAME`, `HISTORY`, `MODAL`, `CREATE`, `MARKDOWN`, and `EDIT` lines to check.
 - One thing open over the window at a time: the search bar, every sheet, the theme and icon popovers, and the prompts are model state whose `didSet` calls `opened(_:)` (`AppModel.swift`), which closes the rest. A new one of these gets a `Presentation` case there. `MODAL` lines show ⌘K, ⌘N, and ⌥⌘P swapping, sheets included.
 - Avoid `⌘⌫` and other text-editing shortcuts for destructive menu items: they fire while typing in a field.
+
+## ImhotepOpenBoard Fork Additions & Upstream Sync
+
+This repository (`Imhotep-Tech/ImhotepOpenBoard`) is a fork of `igorsyrbu/openboard`. See [ROADMAP.md](ROADMAP.md) for the full feature roadmap and status.
+
+### Fork-specific modules
+- `core/openboard-sync/` pure Rust crate (zero SQLite dependency) implementing AES-256-GCM + PBKDF2-HMAC-SHA256 encryption, canonical `SyncSnapshot`, deletion tombstones, 3-way field-level merge, and conflict resolution. Compiled natively into `openboard-core` and (Phase 3) to WASM for the Web PWA.
+- `core/src/sync.rs` bridges SQLite (`sync_meta`, `sync_tombstone`) with `openboard-sync` and exports the UniFFI sync state machine on `ProjectStore`.
+- Today ("My Day"): `task.today_date` (`YYYY-MM-DD`, Migration #9 in `core/src/db.rs`, Export v9 in `core/src/transfer.rs`), with `set_task_today`, `today_tasks`, and `clear_carried_over_today` on `ProjectStore`. Unfinished items carry over with a "From yesterday" badge until completed or cleared.
+- Run workspace Rust checks with `cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
+
+### Keeping upstream merges clean
+- Keep new fork code in additive modules/directories (`core/openboard-sync/`, `core/src/sync.rs`, `web/`, `android/`, `assets/`, and dedicated Swift views for Today/Sync/Conflicts).
+- Keep edits to upstream files minimal and surgical; do **not** rename internal Rust/Swift identifiers (`OpenBoardCore`, `ProjectStore`, etc.) so `git fetch upstream && git merge upstream/main` stays easy to resolve.
+- Update `ROADMAP.md`, `README.md`, and this section of `AGENTS.md` as each phase lands.
