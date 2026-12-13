@@ -41,13 +41,13 @@
   <section class="dark hero" id="top">
     <header class="nav">
       <a class="brand" href="#top"><img src="shared/imhotep-openboard-logo.png" alt="" width="28" height="28">ImhotepOpenBoard</a>
-      <nav aria-label="Sections"><a href="#features">Features</a><a href="#themes">Themes</a><a href="#yours">Your data</a><a href="#build">Developers</a><a href="#faq">FAQ</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo"><svg class="ico"><use href="#i-github"/></svg>GitHub</a></nav>
+      <nav aria-label="Sections"><a href="#fork">This fork</a><a href="#features">Features</a><a href="#themes">Themes</a><a href="#yours">Your data</a><a href="#build">Developers</a><a href="#faq">FAQ</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo"><svg class="ico"><use href="#i-github"/></svg>GitHub</a></nav>
       <a class="btn btn-light btn-sm" href="#download"><svg class="ico"><use href="#i-apple"/></svg>Download</a>
     </header>
     <div class="hero-in">
       <img class="hero-icon" src="shared/imhotep-openboard-logo.png" alt="ImhotepOpenBoard by Imhotep Tech" width="88" height="88">
       <h1><span class="sans">Plans in their place.</span> <span class="serif">Clutter out of it.</span></h1>
-      <p class="hero-sub">An Imhotep Tech fork of OpenBoard for Mac, Android, and Web — adding Today (“My Day”), zero-backend encrypted GitHub sync, and offline-first speed with nothing to sign up for.</p>
+      <p class="hero-sub">An Imhotep Tech fork of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">OpenBoard</a> for Mac, Android, and Web — adding Today (“My Day”), zero-backend encrypted GitHub sync, and offline-first speed with nothing to sign up for.</p>
       <div class="btns">
         <a class="btn btn-light" href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases/latest/download/ImhotepOpenBoard.dmg" data-fact-href="dmg"><svg class="ico"><use href="#i-apple"/></svg>Download for Mac</a>
         <a class="btn btn-ghost" href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases/latest/download/ImhotepOpenBoard-android-arm64.apk" data-fact-href="apk"><svg class="ico"><use href="#i-android"/></svg>Download for Android</a>
@@ -62,7 +62,7 @@
 
   <main>
     <div class="facts">
-      <div><b>Imhotep Tech fork</b><span>MIT license, built on OpenBoard</span></div>
+      <div><b>Imhotep Tech fork</b><span>Built on <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">igorsyrbu/openboard</a> (MIT)</span></div>
       <div><b>Mac, Android &amp; Web</b><span>SwiftUI, Jetpack Compose &amp; static PWA</span></div>
       <div><b>Zero-backend sync</b><span>AES-256-GCM via your private GitHub repo</span></div>
       <div><b>Agents welcome</b><span>A CLI and an MCP server built in</span></div>
@@ -74,6 +74,40 @@
         <span>Today (“My Day”)</span><i>✦</i><span>Encrypted GitHub sync</span><i>✦</i><span>Android app</span><i>✦</i><span>Web PWA</span><i>✦</i><span>Spaces</span><i>✦</i><span>Kanban board</span><i>✦</i><span>⌘K command bar</span><i>✦</i><span>Live Markdown notes</span><i>✦</i><span>History</span><i>✦</i><span>Themes</span><i>✦</i><span>Agents and MCP</span><i>✦</i><span>Liquid Glass</span><i>✦</i>
       </div>
     </div>
+
+    <section class="fork" id="fork">
+      <div class="fork-head">
+        <p class="eyebrow">Fork &amp; Main Project</p>
+        <h2>Built on OpenBoard. <span class="serif">Extended for every device.</span></h2>
+        <p>ImhotepOpenBoard is an active <a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo">Imhotep Tech fork</a> of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">OpenBoard</a> (<code>github.com/igorsyrbu/openboard</code>). It keeps everything that makes the original Mac app fast and local, and adds daily planning, encrypted sync, Android, and Web.</p>
+      </div>
+      <div class="fork-grid">
+        <article class="fork-card fork-new">
+          <p class="eyebrow eyebrow-light">Different in this fork</p>
+          <h3>What ImhotepOpenBoard adds</h3>
+          <p>New cross-device capabilities built on top of the upstream Rust core without adding any hosted backend.</p>
+          <ul class="fork-list">
+            <li><svg><use href="#i-check"/></svg><div><b>Today (“My Day”)</b><span>Standalone personal tasks (no project required) with Today, Tomorrow, Upcoming, carry-over badges, and pulling any project task into Today.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Zero-backend encrypted GitHub sync</b><span>Client-side PBKDF2-HMAC-SHA256 + AES-256-GCM encryption to your own private GitHub repo, with a 3-way field-level merge engine.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Native Android app</b><span>Kotlin + Jetpack Compose + Material 3 app powered by the Rust core via UniFFI, Android Keystore, and WorkManager background sync.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Static offline-first Web PWA</b><span>React + TypeScript + IndexedDB + WASM sync engine that runs as an installable static web app.</span></div></li>
+          </ul>
+          <p class="fork-foot">Fork repo: <a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo">Imhotep-Tech/ImhotepOpenBoard</a> · <a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/SYNC_SETUP.md" data-fact-href="syncGuide">Sync setup guide</a></p>
+        </article>
+        <article class="fork-card">
+          <p class="eyebrow">Already in the main project</p>
+          <h3>What comes from OpenBoard</h3>
+          <p>All the core macOS features, local SQLite storage, and agent tooling designed in the upstream OpenBoard project.</p>
+          <ul class="fork-list">
+            <li><svg><use href="#i-check"/></svg><div><b>Projects as spaces &amp; custom themes</b><span>Swipe between projects on the trackpad, customize 3-color themes with grain, and assign a symbol or emoji icon to each space.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Kanban, List &amp; ⌘K command bar</b><span>Smooth drag-and-drop lanes, keyboard shortcuts everywhere, and instant cross-project search.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Live Markdown notes &amp; History</b><span>Inline formatting as you type, syntax-highlighted code blocks, Git commit linking, and per-field edit history.</span></div></li>
+            <li><svg><use href="#i-check"/></svg><div><b>Local SQLite, JSON export &amp; MCP</b><span>Single-file SQLite storage, daily JSON backups, Liquid Glass on macOS 26, and the built-in <code>openboard</code> CLI + MCP server.</span></div></li>
+          </ul>
+          <p class="fork-foot">Main project: <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">igorsyrbu/openboard</a></p>
+        </article>
+      </div>
+    </section>
 
     <section class="row" id="features">
       <div class="row-copy">
@@ -259,7 +293,7 @@
         <div class="dev-copy">
           <p class="eyebrow eyebrow-light">For developers</p>
           <h2><span class="sans">Build it in a minute,</span> <span class="serif">no Xcode.</span></h2>
-          <p>A Rust core holds the data and every rule; a SwiftUI app draws the window. It builds with the Command Line Tools and Rust, and the agent command comes with it. A fork is a few files away from your own app.</p>
+          <p>Built on the Rust + SwiftUI architecture of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream" style="color:var(--peri);text-decoration:underline;text-underline-offset:3px">igorsyrbu/openboard</a>, this fork adds the 3-way sync engine, WASM target, Web PWA, and Kotlin Android app. Build the Mac app with Command Line Tools and Rust—no Xcode required.</p>
           <div class="pills"><span>Rename the app</span><span>Change the defaults</span><span>Add a field</span><span>Write your own agent tool</span></div>
           <a class="dev-link" href="https://github.com/Imhotep-Tech/ImhotepOpenBoard#build-from-source" data-fact-href="build">Read the build steps <svg><use href="#i-arrow"/></svg></a>
         </div>
@@ -282,7 +316,8 @@ openboard help</pre>
         <p>Something else? <a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/issues" data-fact-href="issues">Ask on GitHub</a>.</p>
       </div>
       <dl class="faq-list">
-        <dt>Is it really free?</dt><dd>Yes. ImhotepOpenBoard is an open-source fork of OpenBoard under the MIT license, with no paid tier and no hosted backend.</dd>
+        <dt>How is this different from the main OpenBoard project?</dt><dd>ImhotepOpenBoard is an Imhotep Tech fork of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">OpenBoard</a> (<code>github.com/igorsyrbu/openboard</code>). It keeps all upstream Mac features (Spaces, Kanban/List, ⌘K, Markdown notes, History, CLI/MCP) and adds Today (“My Day”), zero-backend encrypted GitHub sync, a native Android app, and a static Web PWA.</dd>
+        <dt>Is it really free?</dt><dd>Yes. Both ImhotepOpenBoard and the upstream OpenBoard project are open source under the MIT license, with no paid tier and no hosted backend.</dd>
         <dt>Why does macOS stop it the first time?</dt><dd>The app isn't notarized by Apple yet, so the first time you open it, go to System Settings › Privacy &amp; Security and click Open Anyway. After that it opens like any other app. Or build it from source.</dd>
         <dt>How does sync work without a server?</dt><dd>Sync is optional. Your Mac, Android, and Web PWA encrypt data locally with PBKDF2 + AES-256-GCM and push/pull snapshots to a private GitHub repository you own. See the <a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/SYNC_SETUP.md" data-fact-href="syncGuide">Sync Setup Guide</a>.</dd>
         <dt>Where does my data live?</dt><dd>In <code>~/Library/Application Support/OpenBoard/</code> on macOS (or local SQLite / IndexedDB on Android and Web), with a JSON backup each day. Export it from the File menu whenever you like.</dd>
@@ -307,8 +342,8 @@ openboard help</pre>
       <li><span>3</span><b>Move in</b><p>Start in Today, create a project with its own colors, or connect your private GitHub sync repo.</p></li>
     </ol>
     <footer class="foot">
-      <span><img src="shared/imhotep-openboard-logo.png" alt="" width="16" height="16">ImhotepOpenBoard by Imhotep Tech · Fork of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">OpenBoard</a> · MIT license</span>
-      <nav><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo">GitHub</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases" data-fact-href="releases">Releases</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/SYNC_SETUP.md" data-fact-href="syncGuide">Sync guide</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/AGENTS.md" data-fact-href="agentsGuide">Agent guide</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/LICENSE" data-fact-href="license">License</a></nav>
+      <span><img src="shared/imhotep-openboard-logo.png" alt="" width="16" height="16">ImhotepOpenBoard by Imhotep Tech · Fork of <a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">OpenBoard</a> (<code>igorsyrbu/openboard</code>) · MIT license</span>
+      <nav><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard" data-fact-href="repo">Fork GitHub</a><a href="https://github.com/igorsyrbu/openboard" data-fact-href="upstream">Main project</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases" data-fact-href="releases">Releases</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/SYNC_SETUP.md" data-fact-href="syncGuide">Sync guide</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/AGENTS.md" data-fact-href="agentsGuide">Agent guide</a><a href="https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/LICENSE" data-fact-href="license">License</a></nav>
     </footer>
   </section>
 

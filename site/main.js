@@ -5,7 +5,7 @@ addEventListener("scroll", lift, { passive: true });
 requestAnimationFrame(() => shot.style.setProperty("--lift", "18px"));
 
 // Rows, cards and lists come in as you reach them.
-const targets = document.querySelectorAll(".row-media, .row-copy, .card, .themes-copy, .themes-stage, .rest-grid > div, .bench-grid > div, .dev-in, .faq-list dt, .steps li, .checks li, .facts > div");
+const targets = document.querySelectorAll(".row-media, .row-copy, .card, .fork-card, .themes-copy, .themes-stage, .rest-grid > div, .bench-grid > div, .dev-in, .faq-list dt, .steps li, .checks li, .facts > div");
 targets.forEach((el, i) => {
   el.classList.add("rv");
   el.style.transitionDelay = `${(i % 4) * 60}ms`;
