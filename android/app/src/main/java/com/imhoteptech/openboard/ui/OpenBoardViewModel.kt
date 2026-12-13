@@ -62,6 +62,7 @@ data class OpenBoardUiState(
 }
 
 class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
+    private val appContext = container.appContext
     private val store = container.store
     private val syncManager = container.syncManager
     private val prefs = container.prefs
@@ -319,8 +320,15 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update { it.copy(themeMode = mode) }
     }
 
-    fun saveSyncSettings(repo: String, pat: String, passphrase: String, autoSync: Boolean) {
-        prefs.saveSyncSettings(repo, pat, passphrase, autoSync)
+    fun saveSyncSettings(
+        repo: String,
+        pat: String,
+        passphrase: String,
+        autoSync: Boolean,
+        backgroundSync: Boolean = uiState.value.syncSettings.backgroundSync,
+    ) {
+        prefs.saveSyncSettings(repo, pat, passphrase, autoSync, backgroundSync)
+        com.imhoteptech.openboard.data.SyncForegroundService.updateServiceState(appContext, prefs)
         _uiState.update {
             it.copy(
                 syncSettings = prefs.loadSyncSettings(),
@@ -341,6 +349,7 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun onAppResumed() {
+        com.imhoteptech.openboard.data.SyncForegroundService.updateServiceState(appContext, prefs)
         syncManager.onAppResumed()
     }
 

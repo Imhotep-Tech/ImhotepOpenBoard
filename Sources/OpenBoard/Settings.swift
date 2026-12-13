@@ -39,6 +39,7 @@ enum SettingKey {
     static let pageFrameInFullScreen = "pageFrameInFullScreen"
     static let syncRepo = "syncRepo"
     static let syncAutoEnabled = "syncAutoEnabled"
+    static let syncBackgroundEnabled = "syncBackgroundEnabled"
 
     static func registerDefaults(in defaults: UserDefaults) {
         defaults.register(defaults: [
@@ -76,6 +77,7 @@ enum SettingKey {
             pageFrameInFullScreen: FullScreenFrame.keep.rawValue,
             syncRepo: "",
             syncAutoEnabled: false,
+            syncBackgroundEnabled: true,
         ])
     }
 }

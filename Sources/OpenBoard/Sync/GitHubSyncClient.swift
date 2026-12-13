@@ -3,6 +3,13 @@ import Foundation
 nonisolated struct RemoteSyncFile: Sendable {
     let content: String
     let sha: String
+    let etag: String?
+}
+
+nonisolated enum RemoteFetchResult: Sendable {
+    case notModified
+    case notFound
+    case modified(RemoteSyncFile)
 }
 
 nonisolated enum GitHubSyncError: LocalizedError, Sendable {
@@ -79,13 +86,31 @@ nonisolated struct GitHubSyncClient: Sendable {
 
     /// Fetches `openboard.enc.json` from the repository. Returns `nil` if the file does not exist yet (404).
     func fetchFile(repo: String, token: String) async throws -> RemoteSyncFile? {
+        switch try await fetchFileIfChanged(repo: repo, token: token, ifNoneMatch: nil) {
+        case .modified(let file):
+            return file
+        case .notFound, .notModified:
+            return nil
+        }
+    }
+
+    /// Conditionally fetches `openboard.enc.json` using `If-None-Match` (ETag) so unchanged polls
+    /// return HTTP 304 without downloading, decoding, or consuming GitHub API rate limit.
+    func fetchFileIfChanged(repo: String, token: String, ifNoneMatch: String?) async throws -> RemoteFetchResult {
         let (owner, name) = try Self.parseRepo(repo)
         guard let url = URL(string: "https://api.github.com/repos/\(owner)/\(name)/contents/\(Self.filePath)") else {
             throw GitHubSyncError.invalidRepository
         }
-        let (data, response) = try await perform(request(url: url, method: "GET", token: token))
+        var req = request(url: url, method: "GET", token: token)
+        if let etag = ifNoneMatch?.trimmingCharacters(in: .whitespacesAndNewlines), !etag.isEmpty {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await perform(req)
+        if response.statusCode == 304 {
+            return .notModified
+        }
         if response.statusCode == 404 {
-            return nil
+            return .notFound
         }
         try validateStatus(response.statusCode, data: data, missingMeansRepoNotFound: false)
         struct ContentsResponse: Decodable {
@@ -107,7 +132,8 @@ nonisolated struct GitHubSyncClient: Sendable {
               let content = String(data: rawData, encoding: .utf8) else {
             throw GitHubSyncError.decodeFailed("Remote file is not valid base64 UTF-8.")
         }
-        return RemoteSyncFile(content: content, sha: decoded.sha)
+        let etag = response.value(forHTTPHeaderField: "ETag")
+        return .modified(RemoteSyncFile(content: content, sha: decoded.sha, etag: etag))
     }
 
     /// Writes `openboard.enc.json` to the repository using optimistic concurrency (`sha`).

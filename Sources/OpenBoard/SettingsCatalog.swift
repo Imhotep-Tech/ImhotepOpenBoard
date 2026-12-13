@@ -189,6 +189,9 @@ extension SettingEntry {
     static let syncAutoEnabled = SettingEntry(
         id: SettingKey.syncAutoEnabled, pane: .sync, title: "Sync automatically", section: "Automation",
         keywords: "auto background launch sync")
+    static let syncBackgroundEnabled = SettingEntry(
+        id: SettingKey.syncBackgroundEnabled, pane: .sync, title: "Run in menu bar & background", section: "Automation",
+        keywords: "menu bar background keep alive sync")
     static let syncReset = SettingEntry(
         id: "syncReset", pane: .sync, title: "Reset Sync State", section: "Advanced",
         keywords: "clear baseline conflicts reset")
@@ -219,7 +222,7 @@ extension SettingEntry {
         sidebarAutoHides, themeTint, swipeBetweenProjects, sidebarShowsPlanning,
         cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, swimlanes, doneWindow,
         dataFile, automaticBackups, lastBackup, transfer,
-        syncStatus, syncRepo, syncPAT, syncPassphrase, syncAutoEnabled, syncReset,
+        syncStatus, syncRepo, syncPAT, syncPassphrase, syncAutoEnabled, syncBackgroundEnabled, syncReset,
         appIconLook, appIcon,
     ]
 }

@@ -4,7 +4,10 @@ import SwiftUI
 
 struct OpenBoardApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @ViewState private var launch = Launch.start()
+    @AppStorage(SettingKey.syncBackgroundEnabled, store: Launch.defaults) private var runInBackground = true
 
     var body: some Scene {
         Window("ImhotepOpenBoard", id: "main") {
@@ -24,6 +27,12 @@ struct OpenBoardApp: App {
             }
             .modifier(Themed())
             .defaultAppStorage(Launch.defaults)
+            .onAppear {
+                appDelegate.reopenMainWindow = {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
+                }
+            }
         }
         .defaultSize(width: 1280, height: 800)
         .windowStyle(.hiddenTitleBar)
@@ -38,16 +47,140 @@ struct OpenBoardApp: App {
                 .defaultAppStorage(Launch.defaults)
         }
         .defaultSize(width: 720, height: 560)
+
+        MenuBarExtra(isInserted: .constant(!Launch.isTest && runInBackground)) {
+            MenuBarSyncContent(
+                model: launch.model,
+                openMainWindow: {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
+                },
+                openSyncSettings: {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
+                    launch.model?.showSyncSettings()
+                    openSettings()
+                }
+            )
+        } label: {
+            MenuBarSyncLabel(model: launch.model)
+        }
+    }
+}
+
+private struct MenuBarSyncLabel: View {
+    let model: AppModel?
+
+    var body: some View {
+        let symbol = model?.syncController.state.symbol ?? "icloud"
+        Image(systemName: symbol)
+            .accessibilityLabel("ImhotepOpenBoard Sync")
+    }
+}
+
+private struct MenuBarSyncContent: View {
+    let model: AppModel?
+    let openMainWindow: () -> Void
+    let openSyncSettings: () -> Void
+
+    var body: some View {
+        if let model {
+            let sync = model.syncController
+            Text(statusHeadline(sync))
+            if let subtitle = statusSubtitle(sync) {
+                Text(subtitle)
+            }
+            Divider()
+
+            Button("Open ImhotepOpenBoard") {
+                openMainWindow()
+            }
+
+            if sync.hasPendingConflicts {
+                Button("Resolve Conflicts (\(sync.pendingConflicts.count))…") {
+                    openMainWindow()
+                    model.isResolvingConflicts = true
+                }
+            }
+
+            Button("Sync Now") {
+                sync.syncNow()
+            }
+            .disabled(!sync.isConfigured || sync.state.isSyncing)
+
+            Toggle(
+                "Auto-Sync",
+                isOn: Binding(
+                    get: { sync.autoSyncEnabled },
+                    set: { sync.autoSyncEnabled = $0 }
+                )
+            )
+
+            Button("Sync Settings…") {
+                openSyncSettings()
+            }
+
+            Divider()
+        } else {
+            Button("Open ImhotepOpenBoard") {
+                openMainWindow()
+            }
+            Divider()
+        }
+
+        Button("Quit ImhotepOpenBoard") {
+            NSApplication.shared.terminate(nil)
+        }
+        .keyboardShortcut("q")
+    }
+
+    private func statusHeadline(_ sync: SyncController) -> String {
+        switch sync.state {
+        case .idle: "GitHub Sync: Not synced yet"
+        case .syncing: "GitHub Sync: Syncing…"
+        case .synced: "GitHub Sync: Up to date"
+        case .conflicts(let count): "GitHub Sync: \(count) conflict\(count == 1 ? "" : "s")"
+        case .offline: "GitHub Sync: Offline"
+        case .error: "GitHub Sync: Error"
+        }
+    }
+
+    private func statusSubtitle(_ sync: SyncController) -> String? {
+        if !sync.isConfigured {
+            return "Configure repository in Settings › Sync"
+        }
+        if case .error(let detail) = sync.state {
+            return detail
+        }
+        if case .offline = sync.state {
+            return sync.statusInfo?.localDirty == true
+                ? "Local edits saved — will sync when online"
+                : "Waiting for internet connection"
+        }
+        if let last = sync.lastSyncedDate {
+            return "Last synced \(last.formatted(.relative(presentation: .named)))"
+        }
+        return nil
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var reopenMainWindow: (() -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         DockIcon.follow(Launch.defaults)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        if Launch.isTest { return true }
+        return !Launch.defaults.bool(forKey: SettingKey.syncBackgroundEnabled)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            reopenMainWindow?()
+        }
+        return true
     }
 }
 

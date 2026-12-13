@@ -12,6 +12,7 @@ import uniffi.openboard_core.ProjectStore
 import java.io.File
 
 class AppContainer(application: Application) {
+    val appContext: android.content.Context = application.applicationContext
     val dbFile: File = File(application.filesDir, "OpenBoard.sqlite")
     val store: ProjectStore = ProjectStore.open(dbFile.absolutePath)
     val prefs: SyncPreferences = SyncPreferences(application)
@@ -36,5 +37,6 @@ class OpenBoardApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         SyncWorker.schedule(this)
+        com.imhoteptech.openboard.data.SyncForegroundService.updateServiceState(this, container.prefs)
     }
 }

@@ -22,7 +22,14 @@ sealed class GitHubSyncException(message: String) : Exception(message) {
 data class RemoteSyncFile(
     val content: String,
     val sha: String,
+    val etag: String? = null,
 )
+
+sealed class RemoteFetchResult {
+    data object NotModified : RemoteFetchResult()
+    data object NotFound : RemoteFetchResult()
+    data class Modified(val file: RemoteSyncFile) : RemoteFetchResult()
+}
 
 class GitHubSyncClient {
     companion object {
@@ -115,7 +122,17 @@ class GitHubSyncClient {
         }
     }
 
-    suspend fun fetchFile(repo: String, token: String): RemoteSyncFile? = withContext(Dispatchers.IO) {
+    suspend fun fetchFile(repo: String, token: String): RemoteSyncFile? =
+        when (val res = fetchFileIfChanged(repo, token, null)) {
+            is RemoteFetchResult.Modified -> res.file
+            RemoteFetchResult.NotFound, RemoteFetchResult.NotModified -> null
+        }
+
+    suspend fun fetchFileIfChanged(
+        repo: String,
+        token: String,
+        ifNoneMatch: String?,
+    ): RemoteFetchResult = withContext(Dispatchers.IO) {
         if (token.trim().isEmpty()) {
             throw GitHubSyncException.InvalidConfig("Enter a GitHub Personal Access Token (PAT).")
         }
@@ -123,9 +140,13 @@ class GitHubSyncClient {
         val url = "$API_BASE/repos/${encodeSegment(owner)}/${encodeSegment(repoName)}/contents/$REMOTE_FILE_PATH"
         try {
             val conn = openConnection(url, "GET", token, hasBody = false)
+            if (!ifNoneMatch.isNullOrBlank()) {
+                conn.setRequestProperty("If-None-Match", ifNoneMatch.trim())
+            }
             try {
                 val code = conn.responseCode
-                if (code == 404) return@withContext null
+                if (code == 304) return@withContext RemoteFetchResult.NotModified
+                if (code == 404) return@withContext RemoteFetchResult.NotFound
                 val body = readBody(conn)
                 checkResponse(code, body, missingMeansRepoNotFound = false)
                 val json = JSONObject(body)
@@ -136,7 +157,8 @@ class GitHubSyncClient {
                 }
                 val cleaned = contentB64.replace(Regex("[\\r\\n\\s]"), "")
                 val decoded = String(Base64.decode(cleaned, Base64.DEFAULT), Charsets.UTF_8)
-                RemoteSyncFile(content = decoded, sha = sha)
+                val etag = conn.getHeaderField("ETag")
+                RemoteFetchResult.Modified(RemoteSyncFile(content = decoded, sha = sha, etag = etag))
             } finally {
                 conn.disconnect()
             }

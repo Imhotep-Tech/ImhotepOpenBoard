@@ -1,6 +1,11 @@
 package com.imhoteptech.openboard.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,8 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -65,10 +72,28 @@ fun SettingsSyncScreen(
     modifier: Modifier = Modifier,
 ) {
     val c = ObTheme.colors
+    val context = LocalContext.current
     var repo by remember(uiState.syncSettings.repo) { mutableStateOf(uiState.syncSettings.repo) }
     var pat by remember(uiState.syncSettings.pat) { mutableStateOf(uiState.syncSettings.pat) }
     var passphrase by remember(uiState.syncSettings.passphrase) { mutableStateOf(uiState.syncSettings.passphrase) }
     var autoSync by remember(uiState.syncSettings.autoSync) { mutableStateOf(uiState.syncSettings.autoSync) }
+    var backgroundSync by remember(uiState.syncSettings.backgroundSync) { mutableStateOf(uiState.syncSettings.backgroundSync) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     var showPat by remember { mutableStateOf(false) }
     var showPassphrase by remember { mutableStateOf(false) }
@@ -252,13 +277,34 @@ fun SettingsSyncScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Auto-sync", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
-                            Text("Sync on resume, after edits (~8s), and periodically in background", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                            Text("Push edits immediately when online and check GitHub every 8s", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
                         }
                         Switch(
                             checked = autoSync,
                             onCheckedChange = {
                                 autoSync = it
-                                viewModel.saveSyncSettings(repo, pat, passphrase, it)
+                                if (it && backgroundSync) ensureNotificationPermission()
+                                viewModel.saveSyncSettings(repo, pat, passphrase, it, backgroundSync)
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = c.accentFg, checkedTrackColor = c.accent),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Background sync service", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                            Text("Keep 8s smart sync running in the background when app is closed", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                        }
+                        Switch(
+                            checked = backgroundSync,
+                            onCheckedChange = {
+                                backgroundSync = it
+                                if (it) ensureNotificationPermission()
+                                viewModel.saveSyncSettings(repo, pat, passphrase, autoSync, it)
                             },
                             colors = SwitchDefaults.colors(checkedThumbColor = c.accentFg, checkedTrackColor = c.accent),
                         )
@@ -275,7 +321,7 @@ fun SettingsSyncScreen(
                             Text("Reset Sync State", color = c.textMuted)
                         }
                         Button(
-                            onClick = { viewModel.saveSyncSettings(repo, pat, passphrase, autoSync) },
+                            onClick = { viewModel.saveSyncSettings(repo, pat, passphrase, autoSync, backgroundSync) },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentFg),
                         ) {

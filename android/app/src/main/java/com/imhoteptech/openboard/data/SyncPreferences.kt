@@ -11,6 +11,7 @@ data class SyncSettings(
     val pat: String,
     val passphrase: String,
     val autoSync: Boolean,
+    val backgroundSync: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = repo.trim().contains("/") && pat.trim().isNotEmpty() && passphrase.isNotEmpty()
@@ -58,6 +59,10 @@ class SyncPreferences(context: Context) {
         get() = plainPrefs.getBoolean(KEY_AUTO_SYNC, true)
         set(value) = plainPrefs.edit().putBoolean(KEY_AUTO_SYNC, value).apply()
 
+    var backgroundSync: Boolean
+        get() = plainPrefs.getBoolean(KEY_BACKGROUND_SYNC, true)
+        set(value) = plainPrefs.edit().putBoolean(KEY_BACKGROUND_SYNC, value).apply()
+
     var themeMode: AppThemeMode
         get() = AppThemeMode.fromKey(plainPrefs.getString(KEY_THEME_MODE, AppThemeMode.DARK.key))
         set(value) = plainPrefs.edit().putString(KEY_THEME_MODE, value.key).apply()
@@ -67,13 +72,21 @@ class SyncPreferences(context: Context) {
         pat = pat,
         passphrase = passphrase,
         autoSync = autoSync,
+        backgroundSync = backgroundSync,
     )
 
-    fun saveSyncSettings(repo: String, pat: String, passphrase: String, autoSync: Boolean) {
+    fun saveSyncSettings(
+        repo: String,
+        pat: String,
+        passphrase: String,
+        autoSync: Boolean,
+        backgroundSync: Boolean = this.backgroundSync,
+    ) {
         this.repo = repo
         this.pat = pat
         this.passphrase = passphrase
         this.autoSync = autoSync
+        this.backgroundSync = backgroundSync
     }
 
     companion object {
@@ -81,6 +94,7 @@ class SyncPreferences(context: Context) {
         private const val KEY_PAT = "github_pat"
         private const val KEY_PASSPHRASE = "sync_passphrase"
         private const val KEY_AUTO_SYNC = "sync_auto_enabled"
+        private const val KEY_BACKGROUND_SYNC = "sync_background_enabled"
         private const val KEY_THEME_MODE = "theme_mode"
     }
 }

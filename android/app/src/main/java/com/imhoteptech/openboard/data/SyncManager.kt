@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,36 +61,187 @@ class SyncManager(
     private val _pendingConflicts = MutableStateFlow<List<SyncConflictRecord>>(emptyList())
     val pendingConflicts: StateFlow<List<SyncConflictRecord>> = _pendingConflicts.asStateFlow()
 
+    private val _isOnline = MutableStateFlow(true)
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
     private var debounceJob: Job? = null
+    private var pollJob: Job? = null
     private var lastSyncCompletedAtMs: Long = 0L
+    @Volatile private var lastKnownETag: String? = null
 
     companion object {
         private const val MAX_CONFLICT_RETRIES = 3
-        private const val DEBOUNCE_DELAY_MS = 8_000L
+        private const val DEBOUNCE_DELAY_MS = 350L
+        private const val POLL_INTERVAL_MS = 8_000L
         private const val RESUME_THROTTLE_MS = 30_000L
     }
 
     init {
         refreshStatus()
         registerConnectivityCallback(context.applicationContext)
+        startRemotePollingLoop()
+    }
+
+    private fun checkCurrentConnectivity(cm: ConnectivityManager): Boolean {
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun registerConnectivityCallback(appContext: Context) {
         runCatching {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return
+            _isOnline.value = checkCurrentConnectivity(cm)
+            if (!_isOnline.value && prefs.loadSyncSettings().isConfigured && _pendingConflicts.value.isEmpty()) {
+                _state.value = SyncUiState.Offline
+            }
             val request = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
             cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (prefs.autoSync && prefs.loadSyncSettings().isConfigured && _pendingConflicts.value.isEmpty()) {
-                        if (_state.value is SyncUiState.Offline || _statusInfo.value?.localDirty == true) {
-                            scope.launch { performSync(isAutomatic = true) }
+                    val wasOnline = _isOnline.value
+                    _isOnline.value = true
+                    if (!wasOnline && prefs.autoSync && prefs.loadSyncSettings().isConfigured && _pendingConflicts.value.isEmpty()) {
+                        scope.launch { performSync(isAutomatic = true) }
+                    } else if (!wasOnline && _state.value is SyncUiState.Offline) {
+                        refreshStatus()
+                        if (_pendingConflicts.value.isEmpty()) {
+                            _state.value = if (_statusInfo.value?.lastSyncedAt != null) SyncUiState.Synced else SyncUiState.Idle
                         }
                     }
                 }
+
+                override fun onLost(network: Network) {
+                    val stillOnline = checkCurrentConnectivity(cm)
+                    _isOnline.value = stillOnline
+                    if (!stillOnline && prefs.loadSyncSettings().isConfigured && _pendingConflicts.value.isEmpty()) {
+                        if (_state.value !is SyncUiState.Syncing) {
+                            _state.value = SyncUiState.Offline
+                        }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val reachable = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    val wasOnline = _isOnline.value
+                    _isOnline.value = reachable
+                    if (reachable && !wasOnline && prefs.autoSync && prefs.loadSyncSettings().isConfigured && _pendingConflicts.value.isEmpty()) {
+                        scope.launch { performSync(isAutomatic = true) }
+                    }
+                }
             })
+        }
+    }
+
+    private fun startRemotePollingLoop() {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (isActive) {
+                delay(POLL_INTERVAL_MS)
+                checkRemoteForUpdates()
+            }
+        }
+    }
+
+    private suspend fun checkRemoteForUpdates() {
+        val settings = prefs.loadSyncSettings()
+        if (!prefs.autoSync || !settings.isConfigured || _pendingConflicts.value.isNotEmpty() || syncMutex.isLocked) {
+            return
+        }
+        if (!_isOnline.value) {
+            if (_pendingConflicts.value.isEmpty() && _state.value !is SyncUiState.Syncing) {
+                _state.value = SyncUiState.Offline
+            }
+            return
+        }
+
+        refreshStatus()
+        if (_pendingConflicts.value.isNotEmpty()) {
+            _state.value = SyncUiState.Conflicts(_pendingConflicts.value.size)
+            return
+        }
+
+        if (_statusInfo.value?.localDirty == true) {
+            performSync(isAutomatic = true)
+            return
+        }
+
+        try {
+            when (val result = client.fetchFileIfChanged(settings.repo, settings.pat, lastKnownETag)) {
+                RemoteFetchResult.NotModified -> {
+                    lastSyncCompletedAtMs = System.currentTimeMillis()
+                    if (_state.value is SyncUiState.Offline || _state.value is SyncUiState.Error) {
+                        _state.value = SyncUiState.Synced
+                    }
+                }
+                is RemoteFetchResult.Modified -> {
+                    lastKnownETag = result.file.etag
+                    if (result.file.sha == _statusInfo.value?.lastRemoteSha) {
+                        lastSyncCompletedAtMs = System.currentTimeMillis()
+                        if (_state.value is SyncUiState.Offline || _state.value is SyncUiState.Error) {
+                            _state.value = SyncUiState.Synced
+                        }
+                        return
+                    }
+                    syncMutex.withLock {
+                        if (_pendingConflicts.value.isNotEmpty()) return@withLock
+                        _state.value = SyncUiState.Syncing
+                        try {
+                            val outcome = withContext(Dispatchers.IO) {
+                                store.syncMergeRemote(
+                                    remoteEncrypted = result.file.content,
+                                    remoteSha = result.file.sha,
+                                    passphrase = settings.passphrase,
+                                )
+                            }
+                            if (outcome.hasConflicts) {
+                                _pendingConflicts.value = outcome.conflicts
+                                _statusInfo.value = runCatching { store.syncStatus() }.getOrNull()
+                                _state.value = SyncUiState.Conflicts(outcome.conflicts.size)
+                                return@withLock
+                            }
+                            onStoreUpdated()
+                            val payload = outcome.encryptedPayload
+                            if (outcome.needsPush && payload != null) {
+                                try {
+                                    val newSha = client.putFile(
+                                        repo = settings.repo,
+                                        token = settings.pat,
+                                        content = payload,
+                                        sha = result.file.sha,
+                                    )
+                                    lastKnownETag = null
+                                    store.syncMarkPushed(newRemoteSha = newSha)
+                                } catch (_: GitHubSyncException.Conflict) {
+                                    runSyncLoop(settings.repo, settings.pat, settings.passphrase)
+                                }
+                            }
+                            refreshStatus()
+                            if (_pendingConflicts.value.isEmpty()) {
+                                _state.value = SyncUiState.Synced
+                                lastSyncCompletedAtMs = System.currentTimeMillis()
+                            }
+                        } catch (e: GitHubSyncException.Offline) {
+                            _state.value = SyncUiState.Offline
+                        } catch (e: Exception) {
+                            _state.value = SyncUiState.Error(e.message ?: "Sync failed.")
+                        }
+                    }
+                }
+                RemoteFetchResult.NotFound -> {
+                    if (_statusInfo.value?.lastSyncedAt == null) {
+                        performSync(isAutomatic = true)
+                    }
+                }
+            }
+        } catch (_: GitHubSyncException.Offline) {
+            _state.value = SyncUiState.Offline
+        } catch (e: Exception) {
+            if (_state.value is SyncUiState.Idle) {
+                _state.value = SyncUiState.Error(e.message ?: "Sync failed.")
+            }
         }
     }
 
@@ -114,6 +266,13 @@ class SyncManager(
             return
         }
         debounceJob?.cancel()
+        if (!_isOnline.value) {
+            refreshStatus()
+            if (_pendingConflicts.value.isEmpty()) {
+                _state.value = SyncUiState.Offline
+            }
+            return
+        }
         debounceJob = scope.launch {
             delay(DEBOUNCE_DELAY_MS)
             performSync(isAutomatic = true)
@@ -152,6 +311,14 @@ class SyncManager(
             return@withLock false
         }
 
+        if (!_isOnline.value) {
+            refreshStatus()
+            if (_pendingConflicts.value.isEmpty()) {
+                _state.value = SyncUiState.Offline
+            }
+            return@withLock false
+        }
+
         debounceJob?.cancel()
         _state.value = SyncUiState.Syncing
 
@@ -178,6 +345,7 @@ class SyncManager(
         for (attempt in 0 until MAX_CONFLICT_RETRIES) {
             val remoteFile = client.fetchFile(repo, token)
             if (remoteFile != null) {
+                lastKnownETag = remoteFile.etag
                 val outcome = withContext(Dispatchers.IO) {
                     store.syncMergeRemote(
                         remoteEncrypted = remoteFile.content,
@@ -204,6 +372,7 @@ class SyncManager(
                             content = payload,
                             sha = remoteFile.sha,
                         )
+                        lastKnownETag = null
                         store.syncMarkPushed(newRemoteSha = newSha)
                         return
                     } catch (e: GitHubSyncException.Conflict) {
@@ -318,6 +487,7 @@ class SyncManager(
 
     fun resetSyncState() {
         debounceJob?.cancel()
+        lastKnownETag = null
         runCatching { store.syncResetState() }
         _pendingConflicts.value = emptyList()
         _statusInfo.value = runCatching { store.syncStatus() }.getOrNull()

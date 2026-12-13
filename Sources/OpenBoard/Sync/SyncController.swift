@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Network
 import OpenBoardCore
 import SwiftUI
 
@@ -65,14 +66,20 @@ final class SyncController {
     private(set) var state: SyncState = .idle
     private(set) var statusInfo: SyncStatusInfo?
     private(set) var pendingConflicts: [SyncConflictRecord] = []
+    private(set) var isOnline: Bool = true
 
     @ObservationIgnored private var activeSyncTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastSyncCompletedAt: Date?
+    @ObservationIgnored private var lastKnownETag: String?
     @ObservationIgnored private var activationTask: Task<Void, Never>?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored nonisolated(unsafe) private var backgroundActivity: (any NSObjectProtocol)?
 
     private static let maxConflictRetries = 3
-    private static let debounceDelay = Duration.seconds(8)
+    private static let debounceDelay = Duration.milliseconds(350)
+    private static let pollInterval = Duration.seconds(8)
     private static let activationThrottle: TimeInterval = 30
 
     init(
@@ -87,13 +94,21 @@ final class SyncController {
         self.onStoreUpdated = onStoreUpdated
         refreshStatus()
         guard !Launch.isTest else { return }
+        setupNetworkMonitor()
         setupLifecycleHooks()
+        startRemotePollingLoop()
+        updateBackgroundActivity()
     }
 
     deinit {
+        pathMonitor?.cancel()
+        pollTask?.cancel()
         activationTask?.cancel()
         debounceTask?.cancel()
         activeSyncTask?.cancel()
+        if let backgroundActivity {
+            ProcessInfo.processInfo.endActivity(backgroundActivity)
+        }
     }
 
     var repo: String {
@@ -103,7 +118,18 @@ final class SyncController {
 
     var autoSyncEnabled: Bool {
         get { defaults.bool(forKey: SettingKey.syncAutoEnabled) }
-        set { defaults.set(newValue, forKey: SettingKey.syncAutoEnabled) }
+        set {
+            defaults.set(newValue, forKey: SettingKey.syncAutoEnabled)
+            updateBackgroundActivity()
+        }
+    }
+
+    var runInBackground: Bool {
+        get { defaults.bool(forKey: SettingKey.syncBackgroundEnabled) }
+        set {
+            defaults.set(newValue, forKey: SettingKey.syncBackgroundEnabled)
+            updateBackgroundActivity()
+        }
     }
 
     var hasPAT: Bool {
@@ -144,10 +170,18 @@ final class SyncController {
         startSync(isAutomatic: false)
     }
 
-    /// Schedules a debounced auto-sync (~8 s) after a local mutation.
+    /// Schedules an immediate coalesced auto-sync (~350 ms) after a local mutation when online.
+    /// If offline, marks status as offline so local edits continue normally and sync on reconnect.
     func notifyLocalMutation() {
         guard !Launch.isTest, autoSyncEnabled, isConfigured, !hasPendingConflicts else { return }
         debounceTask?.cancel()
+        guard isOnline else {
+            refreshStatus()
+            if !hasPendingConflicts {
+                state = .offline
+            }
+            return
+        }
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: Self.debounceDelay)
             guard !Task.isCancelled else { return }
@@ -250,6 +284,7 @@ final class SyncController {
     func resetSyncState() {
         debounceTask?.cancel()
         activeSyncTask?.cancel()
+        lastKnownETag = nil
         try? store.syncResetState()
         pendingConflicts = []
         statusInfo = try? store.syncStatus()
@@ -257,6 +292,170 @@ final class SyncController {
     }
 
     // MARK: Private
+
+    func updateBackgroundActivity() {
+        let shouldKeepAlive = !Launch.isTest && autoSyncEnabled && isConfigured && runInBackground
+        if shouldKeepAlive {
+            if backgroundActivity == nil {
+                backgroundActivity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiatedAllowingIdleSystemSleep],
+                    reason: "Keep GitHub sync active in menu bar"
+                )
+            }
+        } else if let activity = backgroundActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            backgroundActivity = nil
+        }
+    }
+
+    private func setupNetworkMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let reachable = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasOnline = self.isOnline
+                self.isOnline = reachable
+                if !reachable {
+                    if self.isConfigured, !self.hasPendingConflicts, !self.state.isSyncing {
+                        self.state = .offline
+                    }
+                } else if !wasOnline {
+                    // Internet came back: pull latest from GitHub, check conflicts, and push any local changes.
+                    if self.autoSyncEnabled, self.isConfigured, !self.hasPendingConflicts {
+                        self.startSync(isAutomatic: true)
+                    } else if case .offline = self.state {
+                        self.refreshStatus()
+                        if !self.hasPendingConflicts {
+                            self.state = self.statusInfo?.lastSyncedAt != nil ? .synced : .idle
+                        }
+                    }
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func startRemotePollingLoop() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.pollInterval)
+                guard !Task.isCancelled, let self else { return }
+                await self.checkRemoteForUpdates()
+            }
+        }
+    }
+
+    /// Smart 8-second remote check: skips when offline, pushes immediately if `localDirty`,
+    /// otherwise sends a conditional `If-None-Match` GET (HTTP 304 = zero work, zero rate-limit cost).
+    private func checkRemoteForUpdates() async {
+        guard autoSyncEnabled, isConfigured, !hasPendingConflicts, !state.isSyncing else { return }
+        guard isOnline else {
+            if !hasPendingConflicts { state = .offline }
+            return
+        }
+        guard let token = SyncKeychain.read(.githubPAT),
+              let passphrase = SyncKeychain.read(.passphrase) else { return }
+
+        refreshStatus()
+        if hasPendingConflicts {
+            state = .conflicts(pendingConflicts.count)
+            return
+        }
+
+        if statusInfo?.localDirty == true {
+            startSync(isAutomatic: true)
+            return
+        }
+
+        do {
+            let result = try await client.fetchFileIfChanged(
+                repo: repo,
+                token: token,
+                ifNoneMatch: lastKnownETag
+            )
+            switch result {
+            case .notModified:
+                lastSyncCompletedAt = .now
+                if case .offline = state { state = .synced }
+                else if case .error = state { state = .synced }
+            case .modified(let remoteFile):
+                lastKnownETag = remoteFile.etag
+                if remoteFile.sha == statusInfo?.lastRemoteSha {
+                    lastSyncCompletedAt = .now
+                    if case .offline = state { state = .synced }
+                    else if case .error = state { state = .synced }
+                    return
+                }
+                // Remote changed on another device: merge and push if needed.
+                guard !state.isSyncing else { return }
+                let repoName = repo
+                let storeRef = store
+                state = .syncing
+                activeSyncTask = Task { [weak self] in
+                    guard let self else { return }
+                    defer { self.activeSyncTask = nil }
+                    do {
+                        let outcome = try await Task.detached {
+                            try storeRef.syncMergeRemote(
+                                remoteEncrypted: remoteFile.content,
+                                remoteSha: remoteFile.sha,
+                                passphrase: passphrase
+                            )
+                        }.value
+                        if outcome.hasConflicts {
+                            self.pendingConflicts = outcome.conflicts
+                            self.statusInfo = try? self.store.syncStatus()
+                            self.state = .conflicts(outcome.conflicts.count)
+                            return
+                        }
+                        self.onStoreUpdated()
+                        if outcome.needsPush, let payload = outcome.encryptedPayload {
+                            do {
+                                let newSha = try await self.client.putFile(
+                                    repo: repoName,
+                                    token: token,
+                                    content: payload,
+                                    sha: remoteFile.sha
+                                )
+                                self.lastKnownETag = nil
+                                try self.store.syncMarkPushed(newRemoteSha: newSha)
+                            } catch GitHubSyncError.conflict {
+                                try await self.performSyncLoop(
+                                    repo: repoName,
+                                    token: token,
+                                    passphrase: passphrase,
+                                    storeRef: storeRef
+                                )
+                            }
+                        }
+                        self.refreshStatus()
+                        if !self.hasPendingConflicts {
+                            self.state = .synced
+                            self.lastSyncCompletedAt = .now
+                        }
+                    } catch let error as GitHubSyncError where self.isOfflineError(error) {
+                        self.state = .offline
+                    } catch {
+                        self.state = .error(error.userMessage)
+                    }
+                }
+            case .notFound:
+                if statusInfo?.lastSyncedAt == nil {
+                    startSync(isAutomatic: true)
+                }
+            }
+        } catch let error as GitHubSyncError where isOfflineError(error) {
+            state = .offline
+        } catch {
+            // Keep existing state on transient poll errors unless we were idle/syncing.
+            if case .idle = state {
+                state = .error(error.userMessage)
+            }
+        }
+    }
 
     private func setupLifecycleHooks() {
         activationTask = Task { [weak self] in
@@ -295,6 +494,14 @@ final class SyncController {
             return
         }
 
+        guard isOnline else {
+            refreshStatus()
+            if !hasPendingConflicts {
+                state = .offline
+            }
+            return
+        }
+
         debounceTask?.cancel()
         let repoName = repo
         let storeRef = store
@@ -328,6 +535,7 @@ final class SyncController {
             let remoteFile = try await client.fetchFile(repo: repo, token: token)
 
             if let remoteFile {
+                lastKnownETag = remoteFile.etag
                 let outcome = try await Task.detached {
                     try storeRef.syncMergeRemote(
                         remoteEncrypted: remoteFile.content,
@@ -353,6 +561,7 @@ final class SyncController {
                             content: payload,
                             sha: remoteFile.sha
                         )
+                        lastKnownETag = nil
                         try store.syncMarkPushed(newRemoteSha: newSha)
                         return
                     } catch GitHubSyncError.conflict {

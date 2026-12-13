@@ -8,6 +8,7 @@ struct SyncSettingsView: View {
 
     @AppStorage(SettingKey.syncRepo) private var repo = ""
     @AppStorage(SettingKey.syncAutoEnabled) private var autoSync = false
+    @AppStorage(SettingKey.syncBackgroundEnabled) private var runInBackground = true
 
     @ViewState private var pat = ""
     @ViewState private var passphrase = ""
@@ -156,7 +157,15 @@ struct SyncSettingsView: View {
         Section("Automation") {
             Toggle(SettingEntry.syncAutoEnabled.title, isOn: $autoSync)
                 .settingAnchor(.syncAutoEnabled)
-            Text("Automatically syncs on launch, when the app becomes active, and shortly after local edits.")
+                .onChange(of: autoSync) {
+                    model?.syncController.updateBackgroundActivity()
+                }
+            Toggle(SettingEntry.syncBackgroundEnabled.title, isOn: $runInBackground)
+                .settingAnchor(.syncBackgroundEnabled)
+                .onChange(of: runInBackground) {
+                    model?.syncController.updateBackgroundActivity()
+                }
+            Text("Pushes local edits immediately when online, checks GitHub every 8 seconds for remote changes, and keeps syncing from the menu bar when the window is closed.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
