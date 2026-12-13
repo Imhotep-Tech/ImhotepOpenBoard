@@ -3,6 +3,7 @@ import {
   Menu,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -443,6 +444,7 @@ export function App() {
           <button
             type="button"
             className="sync-pill"
+            disabled={isSyncing}
             onClick={() => {
               if (meta.pending_conflicts.length > 0) {
                 setShowConflicts(true);
@@ -459,6 +461,14 @@ export function App() {
             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {syncPillText}
             </span>
+            <RefreshCw
+              size={13}
+              style={{
+                flexShrink: 0,
+                opacity: 0.85,
+                animation: isSyncing ? 'spin 1s linear infinite' : undefined,
+              }}
+            />
           </button>
 
           <button

@@ -102,10 +102,15 @@ fun OpenBoardRoot(
     }
 
     fun onSyncPillClick() {
+        val configured = uiState.syncSettings.repo.isNotBlank() &&
+            uiState.syncSettings.pat.isNotBlank() &&
+            uiState.syncSettings.passphrase.isNotEmpty()
         if (uiState.pendingConflicts.isNotEmpty()) {
             showConflictDialog = true
-        } else {
+        } else if (!configured) {
             currentDest = TopDestination.SETTINGS
+        } else {
+            viewModel.syncNow()
         }
     }
 

@@ -219,69 +219,85 @@ struct SyncSettingsView: View {
     }
 }
 
-/// Compact sync status / conflict indicator in the sidebar bottom bar (`SpaceBar`).
+/// Direct one-click manual Sync Now button & status indicator in the sidebar bottom bar (`SpaceBar`).
 struct SyncBarIndicator: View {
     let model: AppModel
     @ViewState private var isHovered = false
 
     private var sync: SyncController { model.syncController }
 
-    private var shouldShow: Bool {
-        sync.isConfigured || sync.hasPendingConflicts || sync.state != .idle
+    var body: some View {
+        Button {
+            if sync.hasPendingConflicts {
+                model.isResolvingConflicts = true
+            } else if !sync.isConfigured {
+                model.showSyncSettings()
+            } else {
+                sync.syncNow()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if sync.state.isSyncing {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: buttonSymbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(iconColor)
+                }
+                if sync.hasPendingConflicts {
+                    Text("Conflicts")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                } else if sync.isConfigured {
+                    Text(sync.state.isSyncing ? "Syncing" : "Sync")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(iconColor)
+                }
+            }
+            .padding(.horizontal, sync.isConfigured || sync.hasPendingConflicts ? 8 : 6)
+            .frame(height: 26)
+            .contentShape(Capsule())
+        }
+        .glassButton()
+        .controlSize(.mini)
+        .disabled(sync.state.isSyncing)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
+        .overlay(alignment: .topTrailing) {
+            if sync.hasPendingConflicts {
+                Circle()
+                    .fill(.orange)
+                    .frame(width: 7, height: 7)
+                    .offset(x: -1, y: 1)
+                    .allowsHitTesting(false)
+            } else if case .error = sync.state {
+                Circle()
+                    .fill(.red)
+                    .frame(width: 7, height: 7)
+                    .offset(x: -1, y: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(tooltip)
+        .contextMenu {
+            Button("Sync Now") { sync.syncNow() }
+                .disabled(sync.state.isSyncing || !sync.isConfigured)
+            if sync.hasPendingConflicts {
+                Button("Resolve Conflicts…") { model.isResolvingConflicts = true }
+            }
+            Divider()
+            Button("Sync Settings…") { model.showSyncSettings() }
+        }
     }
 
-    var body: some View {
-        if shouldShow {
-            Button {
-                if sync.hasPendingConflicts {
-                    model.isResolvingConflicts = true
-                } else if case .error = sync.state {
-                    model.showSyncSettings()
-                } else {
-                    sync.syncNow()
-                }
-            } label: {
-                ZStack {
-                    if sync.state.isSyncing {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Image(systemName: sync.state.symbol)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(iconColor)
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .onHover { isHovered = $0 }
-            .overlay(alignment: .topTrailing) {
-                if sync.hasPendingConflicts {
-                    Circle()
-                        .fill(.orange)
-                        .frame(width: 7, height: 7)
-                        .offset(x: -3, y: 3)
-                        .allowsHitTesting(false)
-                } else if case .error = sync.state {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 7, height: 7)
-                        .offset(x: -3, y: 3)
-                        .allowsHitTesting(false)
-                }
-            }
-            .help(tooltip)
-            .contextMenu {
-                Button("Sync Now") { sync.syncNow() }
-                    .disabled(sync.state.isSyncing || !sync.isConfigured)
-                if sync.hasPendingConflicts {
-                    Button("Resolve Conflicts…") { model.isResolvingConflicts = true }
-                }
-                Divider()
-                Button("Sync Settings…") { model.showSyncSettings() }
-            }
+    private var buttonSymbol: String {
+        if !sync.isConfigured { return "arrow.triangle.2.circlepath" }
+        switch sync.state {
+        case .conflicts: return "exclamationmark.triangle.fill"
+        case .error: return "exclamationmark.icloud"
+        case .offline: return "icloud.slash"
+        default: return "arrow.triangle.2.circlepath"
         }
     }
 
