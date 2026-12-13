@@ -149,6 +149,19 @@ struct TaskDetailView: View {
                         PropertyRow("Due date", symbol: "calendar") {
                             GlassDatePicker(day: $draft.dueDate)
                         }
+                        PropertyRow("Today", symbol: "sun.max") {
+                            Button {
+                                draft.todayDate = draft.todayDate == nil ? Day.today : nil
+                            } label: {
+                                Label(
+                                    draft.todayDate == nil ? "Add to Today" : (draft.todayDate! < Day.today ? "From yesterday" : "In Today"),
+                                    systemImage: draft.todayDate == nil ? "sun.max" : "sun.max.fill"
+                                )
+                            }
+                            .glassButton(prominent: draft.todayDate != nil)
+                            .controlSize(.small)
+                            .help(draft.todayDate == nil ? "Add this task to Today" : "Remove this task from Today")
+                        }
                         PropertyRow("Module", symbol: "shippingbox", isLast: task.agent.isEmpty) {
                             let modules = model.modules(forProject: task.projectId)
                             GlassPicker("Module", selection: $draft.moduleId) {

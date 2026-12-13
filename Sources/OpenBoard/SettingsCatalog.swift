@@ -8,6 +8,7 @@ extension SettingsTab {
         case .sidebar: "Sidebar"
         case .board: "Board"
         case .data: "Data"
+        case .sync: "Sync"
         case .connectors: "Connectors"
         case .icon: "Icon"
         }
@@ -20,6 +21,7 @@ extension SettingsTab {
         case .sidebar: "sidebar.left"
         case .board: "rectangle.split.3x1"
         case .data: "externaldrive"
+        case .sync: "arrow.triangle.2.circlepath.icloud"
         case .connectors: "puzzlepiece.extension"
         case .icon: "app.dashed"
         }
@@ -171,6 +173,26 @@ extension SettingEntry {
         id: "transfer", pane: .data, title: "Import and export",
         keywords: "json move copy another mac migrate")
 
+    // Sync
+    static let syncStatus = SettingEntry(
+        id: "syncStatus", pane: .sync, title: "Sync status",
+        keywords: "github encrypted sync now conflicts cloud")
+    static let syncRepo = SettingEntry(
+        id: SettingKey.syncRepo, pane: .sync, title: "Repository", section: "GitHub Repository",
+        keywords: "github owner repo sync")
+    static let syncPAT = SettingEntry(
+        id: "syncPAT", pane: .sync, title: "GitHub PAT", section: "GitHub Repository",
+        keywords: "token personal access keychain auth")
+    static let syncPassphrase = SettingEntry(
+        id: "syncPassphrase", pane: .sync, title: "Encryption Passphrase", section: "GitHub Repository",
+        keywords: "password key aes pbkdf2 e2ee")
+    static let syncAutoEnabled = SettingEntry(
+        id: SettingKey.syncAutoEnabled, pane: .sync, title: "Sync automatically", section: "Automation",
+        keywords: "auto background launch sync")
+    static let syncReset = SettingEntry(
+        id: "syncReset", pane: .sync, title: "Reset Sync State", section: "Advanced",
+        keywords: "clear baseline conflicts reset")
+
     // Icon
     static let appIconLook = SettingEntry(
         id: SettingKey.appIconLook, pane: .icon, title: "Look", section: appIconSection,
@@ -197,6 +219,7 @@ extension SettingEntry {
         sidebarAutoHides, themeTint, swipeBetweenProjects, sidebarShowsPlanning,
         cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, swimlanes, doneWindow,
         dataFile, automaticBackups, lastBackup, transfer,
+        syncStatus, syncRepo, syncPAT, syncPassphrase, syncAutoEnabled, syncReset,
         appIconLook, appIcon,
     ]
 }

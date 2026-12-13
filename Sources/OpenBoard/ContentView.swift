@@ -88,6 +88,9 @@ struct ContentView: View {
         .sheet(item: $model.taskDraft) { draft in
             NewTaskSheet(model: model, draft: draft)
         }
+        .sheet(isPresented: $model.isResolvingConflicts) {
+            ConflictResolutionSheet(model: model)
+        }
         .sheet(item: Binding(
             get: { model.projectBeingEdited.map(EditedProject.init) },
             set: { model.projectBeingEdited = $0?.project }
@@ -197,6 +200,8 @@ private struct PageCard: View {
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
             }
+        case .today:
+            TodayView(model: model)
         case .home, nil:
             HomeView(model: model)
         }

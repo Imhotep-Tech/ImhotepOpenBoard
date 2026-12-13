@@ -25,6 +25,9 @@ extension AppModel {
         if projectID == selectedProject?.id {
             draft.moduleID = moduleFilter
         }
+        if destination == .today {
+            draft.todayDate = Day.today
+        }
         taskDraft = draft
     }
 
@@ -39,6 +42,7 @@ extension AppModel {
         task.kind = draft.kind
         task.priority = draft.priority
         task.dueDate = draft.dueDate
+        task.todayDate = draft.todayDate
         task.commitId = draft.commitID
         task.commitDate = draft.commitDate
         task.moduleId = draft.moduleID
@@ -47,6 +51,7 @@ extension AppModel {
             attempt { try store.setTaskLabels(taskId: task.id, labelIds: Array(draft.labelIDs)) }
         }
         reloadTasks()
+        syncController.notifyLocalMutation()
         return true
     }
 
@@ -86,6 +91,7 @@ extension AppModel {
         edited.kind = draft.kind
         edited.priority = draft.priority
         edited.dueDate = draft.dueDate
+        edited.todayDate = draft.todayDate
         edited.commitId = draft.commitID
         edited.commitDate = draft.commitDate
         edited.moduleId = draft.moduleID
@@ -97,6 +103,7 @@ extension AppModel {
             moveTask(id, to: lane, at: 0)
         }
         reloadTasks()
+        syncController.notifyLocalMutation()
         return true
     }
 
@@ -109,6 +116,7 @@ extension AppModel {
             attempt { try store.updateTask(task: task) }
         }
         reloadTasks()
+        syncController.notifyLocalMutation()
         return true
     }
 
@@ -116,6 +124,7 @@ extension AppModel {
     func moveTask(_ taskID: String, to lane: Lane, at index: Int) {
         attempt { try store.moveTask(id: taskID, laneId: lane.id, index: UInt32(max(index, 0))) }
         reloadTasks()
+        syncController.notifyLocalMutation()
     }
 
     func canMove(_ task: TaskItem, byLanes offset: Int) -> Bool {
@@ -135,6 +144,23 @@ extension AppModel {
     func setStatus(_ status: TaskStatus, of task: TaskItem) {
         attempt { try store.setTaskStatus(id: task.id, status: status) }
         reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func setToday(_ task: TaskItem, date: String?) {
+        attempt { try store.setTaskToday(id: task.id, todayDate: date) }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func toggleToday(_ task: TaskItem) {
+        setToday(task, date: task.todayDate == nil ? Day.today : nil)
+    }
+
+    func clearCarriedOverToday() {
+        attempt { try store.clearCarriedOverToday(currentDate: Day.today) }
+        reloadTasks()
+        syncController.notifyLocalMutation()
     }
 
     func setPriority(_ priority: Priority, of task: TaskItem) {
@@ -173,6 +199,7 @@ extension AppModel {
               let saved = attempt({ try store.updateTaskFrom(base: base, edited: edited) })
         else { return }
         replaceLocally(saved, at: index)
+        syncController.notifyLocalMutation()
     }
 
     /// Marks a just-dropped task so its card skips the move animation while the board settles.
@@ -203,6 +230,7 @@ extension AppModel {
         attempt { try store.archiveTask(id: task.id) }
         reloadTasks()
         reloadPins()
+        syncController.notifyLocalMutation()
     }
 
     /// Hands a task an agent holds back, so another agent can claim it. The app never claims.
@@ -215,6 +243,7 @@ extension AppModel {
     func restoreTask(_ task: TaskItem) {
         attempt { try store.restoreTask(id: task.id) }
         reloadTasks()
+        syncController.notifyLocalMutation()
     }
 
     func archivedTasks(forProject projectID: String) -> [TaskItem] {
@@ -225,6 +254,7 @@ extension AppModel {
         attempt { try store.deleteTask(id: task.id) }
         reloadTasks()
         reloadPins()
+        syncController.notifyLocalMutation()
     }
 
     // MARK: Export and import

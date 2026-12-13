@@ -28,6 +28,7 @@ struct SpaceBar: View {
                         .allowsHitTesting(false)
                 }
             }
+            SyncBarIndicator(model: model)
             BarButton(symbol: "plus", help: "New Project (⇧⌘N)") {
                 model.beginNewProject()
             }

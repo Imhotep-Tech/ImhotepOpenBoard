@@ -24,13 +24,13 @@
 - [x] UniFFI-exported Today APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
 - [x] 61 passing Rust tests, zero clippy warnings, clean macOS `./build.sh` release build.
 
-### Phase 2: macOS App — Today Tab, GitHub Sync & Conflict UI — 🔄 Next
-- [ ] Global **Today ("My Day")** view pinned in the sidebar (manual focus list across all projects, **"From yesterday"** carryover badge, one-click keep/remove/clear carried-over, completed-today section, keyboard shortcut & menu items).
-- [ ] Quick **Add to Today / Remove from Today** action on task cards, inspector panel, and create/edit sheet.
-- [ ] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now, and automatic background sync (launch, focus/reconnect, debounced after edits).
-- [ ] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Custom resolution.
+### Phase 2: macOS App — Today Tab, GitHub Sync & Conflict UI — ✅ Completed
+- [x] Global **Today ("My Day")** view pinned in the sidebar (manual focus list across all projects, **"From yesterday"** carryover badge, one-click keep/remove/clear carried-over, completed-today section, keyboard shortcut `⌘T` & menu/⌘K commands).
+- [x] Quick **Add to Today / Remove from Today** action on task cards, context menu, inspector panel, and create/edit sheet (`⇧⌘Y`).
+- [x] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now (`⇧⌘S`), and automatic background sync (launch, focus/activation, debounced ~8s after edits), plus compact sidebar status/conflict indicator.
+- [x] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Base / Custom resolution.
 
-### Phase 3: Static Offline-First Web PWA (`web/`) — 📋 Planned
+### Phase 3: Static Offline-First Web PWA (`web/`) — 🔄 Next
 - [ ] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync`).
 - [ ] Static React + TypeScript (Vite) PWA with Service Worker + IndexedDB local storage and direct GitHub API sync (deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
 - [ ] Core v1 views: Today, Projects (Kanban Board + List), Task editor with Markdown notes, Search (`⌘K`), Labels & Modules filters, Sync settings, and Conflict Resolution UI.

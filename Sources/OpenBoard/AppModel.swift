@@ -4,6 +4,7 @@ import SwiftUI
 
 enum Destination: Hashable {
     case home
+    case today
     case project(String)
 }
 
@@ -54,6 +55,7 @@ struct TaskDraft: Identifiable {
     var priority: Priority = .noPriority
     var labelIDs: Set<String> = []
     var dueDate: String?
+    var todayDate: String?
     var commitID: String?
     var commitDate: String?
     var moduleID: String?
@@ -67,7 +69,8 @@ extension TaskDraft {
     init(editing task: TaskItem) {
         self.init(
             projectID: task.projectId, laneID: task.laneId, title: task.title, notes: task.notes, kind: task.kind,
-            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, commitID: task.commitId, commitDate: task.commitDate,
+            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, todayDate: task.todayDate,
+            commitID: task.commitId, commitDate: task.commitDate,
             moduleID: task.moduleId, editingTaskID: task.id, base: task
         )
     }
@@ -91,8 +94,10 @@ final class AppModel {
     private(set) var lanes: [Lane] = []
     private(set) var labels: [TaskLabel] = []
     private(set) var modules: [Module] = []
-    /// Tasks of the selected project, or of every active project on Home.
+    /// Tasks of the selected project, or of every active project on Home/Today.
     private(set) var tasks: [TaskItem] = []
+    /// Today ("My Day") tasks across all active projects.
+    private(set) var todayTasks: [TaskItem] = []
     private var tasksByLane: [String: [TaskItem]] = [:]
     @ObservationIgnored private(set) var taskRevision: UInt64 = 0
     /// Bumped by every reload. Lookups for a project that isn't open read the store directly, which
@@ -132,6 +137,9 @@ final class AppModel {
     var settlingTaskID: String?
     @ObservationIgnored let boardDrag = BoardDrag()
     @ObservationIgnored lazy var boardMoveWriter = BoardMoveWriter(store: store)
+    @ObservationIgnored lazy var syncController = SyncController(store: store, defaults: defaults) { [weak self] in
+        self?.reload()
+    }
     @ObservationIgnored let pager = SpacePager()
     /// The project the sidebar showed last, kept while Home is open.
     private var lastSpaceID: String?
@@ -208,6 +216,9 @@ final class AppModel {
     var isCreatingModule = false {
         didSet { if isCreatingModule { opened(.newModule) } }
     }
+    var isResolvingConflicts = false {
+        didSet { if isResolvingConflicts { opened(.syncConflicts) } }
+    }
     var errorMessage: String?
 
     init(store: ProjectStore, storePath: String, defaults: UserDefaults) {
@@ -242,6 +253,7 @@ final class AppModel {
             signalSources.append(source)
         }
         watchOutsideChanges()
+        _ = syncController
     }
 
     /// Reads the connectors again: their settings, last runs, and what is running now.
@@ -295,10 +307,25 @@ final class AppModel {
         spaceID.flatMap(project(withID:))
     }
 
-    /// The task panel shows beside the page while a work item is selected on the Board tab.
+    /// The task panel shows beside the page while a work item is selected on the Board tab or Today view.
     var showsInspector: Bool {
+        if destination == .today { return selectedTask != nil }
         guard case .project = destination else { return false }
         return projectTab == .workItems && selectedTask != nil
+    }
+
+    var openTodayCount: Int {
+        todayTasks.filter { $0.status != .done }.count
+    }
+
+    /// Opens Settings on the Sync pane.
+    func showSyncSettings() {
+        defaults.set(SettingsTab.sync.rawValue, forKey: SettingKey.settingsTab)
+        revealedSetting = SettingEntry.paneID(.sync)
+        let item = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
+        if let item, let action = item.action {
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
     }
 
     func history(of task: TaskItem) -> [TaskChange] {
@@ -432,12 +459,13 @@ final class AppModel {
             labels = attempt { try store.labels(projectId: id) } ?? []
             modules = attempt { try store.modules(projectId: id) } ?? []
             tasks = attempt { try store.tasks(projectId: id) } ?? []
-        case .home, nil:
+        case .home, .today, nil:
             lanes = []
             labels = []
             modules = []
             tasks = projects.flatMap { project in attempt { try store.tasks(projectId: project.id) } ?? [] }
         }
+        todayTasks = attempt { try store.todayTasks(currentDate: Day.today) } ?? []
         labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
         if let moduleFilter, !modules.contains(where: { $0.id == moduleFilter }) { self.moduleFilter = nil }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
@@ -514,6 +542,7 @@ final class AppModel {
         taskRevision &+= 1
         tasks[index] = task
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
+        todayTasks = attempt { try store.todayTasks(currentDate: Day.today) } ?? todayTasks
     }
 
     /// Publish only the fields owned by a move. Preserve any title/label edits made while the
@@ -543,6 +572,7 @@ final class AppModel {
         }
         tasks.sort { $0.sortOrder < $1.sortOrder }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
+        syncController.notifyLocalMutation()
     }
 
     // MARK: One thing open at a time
@@ -550,6 +580,7 @@ final class AppModel {
     enum Presentation {
         case commit, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
+        case syncConflicts
     }
 
     @ObservationIgnored private var isClosingPresentations = false
@@ -575,6 +606,7 @@ final class AppModel {
         if kept != .moduleEditor { moduleBeingEdited = nil }
         if kept != .newModule { isCreatingModule = false }
         if kept != .projectList { isShowingProjectList = false }
+        if kept != .syncConflicts { isResolvingConflicts = false }
     }
 
     /// Runs a store call. A failure is shown to the user (`errorMessage`) and returns nil, so callers

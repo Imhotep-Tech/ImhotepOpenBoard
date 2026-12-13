@@ -420,7 +420,8 @@ private struct BoardCard: View, @MainActor Equatable {
             onTitleClick: { model.clickTitle(of: task) },
             onRename: { title in
                 if let title { model.renameTask(task, to: title) } else { model.renamingTaskID = nil }
-            }
+            },
+            onToggleToday: { model.toggleToday(task) }
         )
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(laneID)) } action: {
             drag.geometry.measureCard(task.id, owner: measurementID, frame: $0, laneID: laneID)

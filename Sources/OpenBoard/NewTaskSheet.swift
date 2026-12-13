@@ -96,6 +96,15 @@ struct NewTaskSheet: View {
                         Button("No due date") { draft.dueDate = nil }
                     }
                 }
+                Button {
+                    draft.todayDate = draft.todayDate == nil ? Day.today : nil
+                } label: {
+                    Label(draft.todayDate == nil ? "Add to Today" : "In Today",
+                          systemImage: draft.todayDate == nil ? "sun.max" : "sun.max.fill")
+                }
+                .glassButton(prominent: draft.todayDate != nil)
+                .controlSize(.small)
+                .help(draft.todayDate == nil ? "Add to Today" : "Remove from Today")
                 if !modules.isEmpty {
                     PropertyMenu(symbol: "shippingbox", title: modules.first { $0.id == draft.moduleID }?.name ?? "Module") {
                         Picker("Module", selection: $draft.moduleID) {

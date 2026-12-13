@@ -37,6 +37,8 @@ enum SettingKey {
     static let pageFrameWidth = "pageFrameWidth"
     static let pageCornerRadius = "pageCornerRadius"
     static let pageFrameInFullScreen = "pageFrameInFullScreen"
+    static let syncRepo = "syncRepo"
+    static let syncAutoEnabled = "syncAutoEnabled"
 
     static func registerDefaults(in defaults: UserDefaults) {
         defaults.register(defaults: [
@@ -72,6 +74,8 @@ enum SettingKey {
             pageFrameWidth: PageFrame.defaultWidth,
             pageCornerRadius: PageFrame.defaultCornerRadius,
             pageFrameInFullScreen: FullScreenFrame.keep.rawValue,
+            syncRepo: "",
+            syncAutoEnabled: false,
         ])
     }
 }

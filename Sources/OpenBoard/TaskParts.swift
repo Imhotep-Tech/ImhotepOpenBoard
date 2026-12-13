@@ -52,6 +52,7 @@ struct TaskCard: View {
     var isRenaming = false
     var onTitleClick: (() -> Void)?
     var onRename: ((String?) -> Void)?
+    var onToggleToday: (() -> Void)?
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
     @AppStorage(SettingKey.showTaskID) private var showsID = true
     @AppStorage(SettingKey.showPriority) private var showsPriority = true
@@ -96,6 +97,19 @@ struct TaskCard: View {
                     Text(identifier)
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if task.todayDate != nil || (isHovered && onToggleToday != nil) {
+                        Button {
+                            onToggleToday?()
+                        } label: {
+                            Image(systemName: task.todayDate != nil ? "sun.max.fill" : "sun.max")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(task.todayDate != nil ? Color.orange : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(onToggleToday != nil)
+                        .help(task.todayDate != nil ? "Remove from Today" : "Add to Today")
+                    }
                 }
             }
             if isRenaming, let onRename {
@@ -180,6 +194,9 @@ struct TaskMenu: View {
         Button("Rename") {
             model.selectedTaskID = task.id
             model.renamingTaskID = task.id
+        }
+        Button(task.todayDate != nil ? "Remove from Today" : "Add to Today") {
+            model.toggleToday(task)
         }
         PinMenuItem(model: model, kind: .task, itemID: task.id, projectID: task.projectId)
         Divider()

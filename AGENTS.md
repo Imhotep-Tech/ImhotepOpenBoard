@@ -238,6 +238,8 @@ This repository (`Imhotep-Tech/ImhotepOpenBoard`) is a fork of `igorsyrbu/openbo
 - `core/openboard-sync/` pure Rust crate (zero SQLite dependency) implementing AES-256-GCM + PBKDF2-HMAC-SHA256 encryption, canonical `SyncSnapshot`, deletion tombstones, 3-way field-level merge, and conflict resolution. Compiled natively into `openboard-core` and (Phase 3) to WASM for the Web PWA.
 - `core/src/sync.rs` bridges SQLite (`sync_meta`, `sync_tombstone`) with `openboard-sync` and exports the UniFFI sync state machine on `ProjectStore`.
 - Today ("My Day"): `task.today_date` (`YYYY-MM-DD`, Migration #21 in `core/src/db.rs`, Export v14 in `core/src/transfer.rs`), with `set_task_today`, `today_tasks`, and `clear_carried_over_today` on `ProjectStore`. Unfinished items carry over with a "From yesterday" badge until completed or cleared.
+- `Sources/OpenBoard/TodayView.swift`: macOS global Today ("My Day") view (`⌘T`) pinned in the sidebar next to Home, with carryover controls, quick task picker popover, completed-today section, and `TaskPanel` inspector support.
+- `Sources/OpenBoard/Sync/`: macOS encrypted GitHub sync (`GitHubSyncClient.swift`, `SyncKeychain.swift`, `SyncController.swift`, `SyncSettingsView.swift` + `SyncBarIndicator`, and `ConflictResolutionSheet.swift` registered as `AppModel.Presentation.syncConflicts`).
 - Run workspace Rust checks with `cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 
 ### Keeping upstream merges clean

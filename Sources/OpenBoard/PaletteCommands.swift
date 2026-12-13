@@ -26,6 +26,8 @@ struct PaletteCommand: Identifiable {
             PaletteCommand(id: "new-project", title: "New Project…", symbol: "plus.square", shortcut: "⇧⌘N",
                            keywords: "create add space") { $0.beginNewProject() },
             PaletteCommand(id: "home", title: "Go to Home", symbol: "house", shortcut: "⌘0") { $0.destination = .home },
+            PaletteCommand(id: "today", title: "Go to Today", symbol: "sun.max", shortcut: "⌘T",
+                           keywords: "my day focus daily") { $0.destination = .today },
             PaletteCommand(id: "all-projects", title: "All Projects…", symbol: "list.bullet", shortcut: "⌘P",
                            keywords: "list switch go projects") { $0.showProjectList() },
             PaletteCommand(id: "manage", title: "Manage Projects…", symbol: "folder.badge.gearshape", shortcut: "⌥⌘P",
@@ -38,9 +40,23 @@ struct PaletteCommand: Identifiable {
                 id: "frame", title: model.showsPageFrame ? "Hide Page Frame" : "Show Page Frame",
                 symbol: "rectangle.inset.filled", shortcut: "⌥⌘F", keywords: "toggle border window"
             ) { $0.showsPageFrame.toggle() },
+            PaletteCommand(id: "sync-settings", title: "Sync Settings…", symbol: "arrow.triangle.2.circlepath.icloud", shortcut: "⌥⌘S",
+                           keywords: "github encrypted sync keychain passphrase") { $0.showSyncSettings() },
             PaletteCommand(id: "connectors", title: "Show Connectors", symbol: "puzzlepiece.extension", shortcut: "⇧⌘K",
                            keywords: "sync integration settings") { $0.showConnectors() },
         ]
+        if model.syncController.isConfigured {
+            commands.append(PaletteCommand(id: "sync-now", title: "Sync Now", symbol: "arrow.triangle.2.circlepath",
+                                           shortcut: "⇧⌘S", keywords: "github encrypted sync push pull") {
+                $0.syncController.syncNow()
+            })
+        }
+        if model.syncController.hasPendingConflicts {
+            commands.append(PaletteCommand(id: "sync-conflicts", title: "Resolve Sync Conflicts…",
+                                           symbol: "exclamationmark.triangle", keywords: "merge conflict github") {
+                $0.isResolvingConflicts = true
+            })
+        }
         if model.runsConnectors, !model.connectors.isEmpty {
             commands.append(PaletteCommand(id: "run-connectors", title: "Run All Connectors", symbol: "arrow.triangle.2.circlepath",
                                            shortcut: "⌥⌘R", keywords: "sync now") { $0.runAllConnectors() })
@@ -105,6 +121,9 @@ struct PaletteCommand: Identifiable {
                                keywords: "title task") { $0.renamingTaskID = task.id },
                 PaletteCommand(id: "task-done", title: "Mark \(id) as Done", symbol: "checkmark.circle", shortcut: "⌘↩",
                                keywords: "complete finish close") { $0.setStatus(.done, of: task) },
+                PaletteCommand(id: "task-today", title: task.todayDate != nil ? "Remove \(id) from Today" : "Add \(id) to Today",
+                               symbol: task.todayDate != nil ? "sun.max.fill" : "sun.max", shortcut: "⇧⌘Y",
+                               keywords: "my day focus daily") { $0.toggleToday(task) },
                 PaletteCommand(id: "task-pin", title: model.isPinned(.task, task.id, in: task.projectId)
                                    ? "Unpin \(id) from Sidebar" : "Pin \(id) to Sidebar",
                                symbol: "pin", keywords: "task") { model in

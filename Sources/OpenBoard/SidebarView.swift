@@ -47,10 +47,25 @@ struct SidebarView: View {
                 .focusEffectDisabled()
                 // The header is inset 16 points, the rows 10: reach out to the rows' edges.
                 .padding(.horizontal, -6)
+            VStack(alignment: .leading, spacing: 1) {
+                SidebarRow(
+                    title: "Home",
+                    symbol: "house",
+                    isSelected: model.destination == .home
+                ) { model.destination = .home }
+                SidebarRow(
+                    title: "Today",
+                    symbol: "sun.max",
+                    detail: model.openTodayCount > 0 ? "\(model.openTodayCount)" : nil,
+                    isSelected: model.destination == .today
+                ) { model.destination = .today }
+            }
+            .padding(.horizontal, -6)
+            .padding(.top, -4)
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
-        .padding(.bottom, 10)
+        .padding(.bottom, 6)
     }
 }
 

@@ -74,6 +74,15 @@ struct AppCommands: Commands {
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(model == nil)
             Divider()
+            Button("Sync Now") { model?.syncController.syncNow() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(model?.syncController.isConfigured != true || model?.syncController.state.isSyncing == true)
+            Button("Resolve Sync Conflicts…") { model?.isResolvingConflicts = true }
+                .disabled(model?.syncController.hasPendingConflicts != true)
+            Button("Sync Settings…") { model?.showSyncSettings() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(model == nil)
+            Divider()
             Button("Run All Connectors") { model?.runAllConnectors() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(model?.runsConnectors != true || model?.connectors.isEmpty != false)
@@ -89,6 +98,9 @@ struct AppCommands: Commands {
             Divider()
             Button("Home") { model?.destination = .home }
                 .keyboardShortcut("0")
+                .disabled(model == nil)
+            Button("Today") { model?.destination = .today }
+                .keyboardShortcut("t")
                 .disabled(model == nil)
             ForEach(Array(ProjectTab.allCases.enumerated()), id: \.element) { index, tab in
                 Button(tab.title) { model?.projectTab = tab }
@@ -173,6 +185,11 @@ struct AppCommands: Commands {
             Button("Move to Previous Lane") { moveSelectedTask(by: -1) }
                 .keyboardShortcut("[")
                 .disabled(!canMoveSelectedTask(by: -1))
+            Button(selectedTask?.todayDate != nil ? "Remove from Today" : "Add to Today") {
+                if let model, let selectedTask { model.toggleToday(selectedTask) }
+            }
+            .keyboardShortcut("y", modifiers: [.command, .shift])
+            .disabled(selectedTask == nil)
             Button("Mark as Done") {
                 if let model, let selectedTask { model.setStatus(.done, of: selectedTask) }
             }
