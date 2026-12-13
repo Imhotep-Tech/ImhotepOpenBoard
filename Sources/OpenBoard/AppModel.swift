@@ -25,15 +25,21 @@ enum ProjectTab: String, CaseIterable, Identifiable {
 struct DraggedTask: Equatable {
     let taskID: String
     let height: CGFloat
+    var sourceSwimlaneKey: String? = nil
     var target: DropTarget?
     /// Released: the lifted card is gliding home and the real card waits, unseen, in its final spot.
     var isLanding = false
 }
 
-/// The lane under a dragged card, and where the card would land among that lane's other cards.
+/// The lane (and optional swimlane row) under a dragged card, and where the card would land.
 struct DropTarget: Equatable {
     let laneID: String
     let slot: Int
+    var swimlaneKey: String? = nil
+
+    var targetKey: String {
+        swimlaneKey.map { "\(laneID)::\($0)" } ?? laneID
+    }
 }
 
 /// What the work item sheet edits: a new work item before it exists, or an existing one opened from
@@ -48,17 +54,21 @@ struct TaskDraft: Identifiable {
     var priority: Priority = .noPriority
     var labelIDs: Set<String> = []
     var dueDate: String?
+    var commitID: String?
+    var commitDate: String?
     var moduleID: String?
     /// The work item being edited; `nil` for a new one.
     var editingTaskID: String?
+    /// The work item as it was when the sheet opened, so saving changes only what the sheet changed.
+    var base: TaskItem?
 }
 
 extension TaskDraft {
     init(editing task: TaskItem) {
         self.init(
             projectID: task.projectId, laneID: task.laneId, title: task.title, notes: task.notes, kind: task.kind,
-            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, moduleID: task.moduleId,
-            editingTaskID: task.id
+            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, commitID: task.commitId, commitDate: task.commitDate,
+            moduleID: task.moduleId, editingTaskID: task.id, base: task
         )
     }
 }
@@ -68,6 +78,13 @@ final class AppModel {
     let store: ProjectStore
     let storePath: String
     let defaults: UserDefaults
+    /// Installed connectors: their settings, and the scheduler that runs them while the app is open.
+    let connectorHub: ConnectorHub
+    private(set) var connectors: [ConnectorInfo] = []
+    /// False when `openboard connector serve` runs the connectors, so the app only shows them.
+    private(set) var runsConnectors = false
+    @ObservationIgnored private var seenConnectorGeneration: UInt64 = 0
+    @ObservationIgnored private var signalSources: [any DispatchSourceSignal] = []
 
     private(set) var projects: [Project] = []
     /// Lanes of the selected project, backlog first.
@@ -77,6 +94,10 @@ final class AppModel {
     /// Tasks of the selected project, or of every active project on Home.
     private(set) var tasks: [TaskItem] = []
     private var tasksByLane: [String: [TaskItem]] = [:]
+    @ObservationIgnored private(set) var taskRevision: UInt64 = 0
+    /// Bumped by every reload. Lookups for a project that isn't open read the store directly, which
+    /// SwiftUI can't watch, so they read this too and their views redraw when the data changes.
+    private(set) var storeRevision: UInt64 = 0
     /// Sidebar pins of every active project.
     private(set) var pinsByProject: [String: [Pin]] = [:]
 
@@ -110,6 +131,7 @@ final class AppModel {
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?
     @ObservationIgnored let boardDrag = BoardDrag()
+    @ObservationIgnored lazy var boardMoveWriter = BoardMoveWriter(store: store)
     @ObservationIgnored let pager = SpacePager()
     /// The project the sidebar showed last, kept while Home is open.
     private var lastSpaceID: String?
@@ -131,6 +153,9 @@ final class AppModel {
         }
     }
     var searchQuery = ""
+    /// The setting ⌘K opened the Settings window at (a `SettingEntry` id). The window shows its pane,
+    /// highlights the row, and clears this after a moment.
+    var revealedSetting: String?
     var taskDraft: TaskDraft? {
         didSet { if taskDraft != nil { opened(.newTask) } }
     }
@@ -159,6 +184,9 @@ final class AppModel {
     var archiveProjectID: String? {
         didSet { if archiveProjectID != nil { opened(.archive) } }
     }
+    var commitBeingViewed: ViewedCommit? {
+        didSet { if commitBeingViewed != nil { opened(.commit) } }
+    }
     var projectBeingEdited: Project? {
         didSet { if projectBeingEdited != nil { opened(.projectSettings) } }
     }
@@ -186,6 +214,7 @@ final class AppModel {
         self.store = store
         self.storePath = storePath
         self.defaults = defaults
+        connectorHub = ConnectorHub(store: store, storePath: storePath)
         projects = attempt { try store.projects(includeArchived: false) } ?? []
         lastSpaceID = defaults.string(forKey: SettingKey.lastProjectID)
         if defaults.choice(SettingKey.launchPage, default: LaunchPage.lastProject) == .lastProject,
@@ -194,7 +223,39 @@ final class AppModel {
             destination = .project(lastProject)
         }
         reload()
+        reloadConnectors()
+        runsConnectors = connectorHub.start()
+        // Connectors are programs of their own: stop them with the app, `always` ones included.
+        let hub = connectorHub
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in hub.stop() }
+        // `kill`, logout, or Ctrl-C end the app without that notice: stop them on those signals too.
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler {
+                hub.stop()
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
         watchOutsideChanges()
+    }
+
+    /// Reads the connectors again: their settings, last runs, and what is running now.
+    func reloadConnectors() {
+        seenConnectorGeneration = connectorHub.generation()
+        connectors = attempt { try connectorHub.list() } ?? connectors
+        SettingEntry.connectorEntries = connectors.flatMap { connector in
+            [SettingEntry(id: SettingEntry.connectorID(connector.id, ""), pane: .connectors, title: connector.name,
+                          keywords: "connector sync integration " + connector.id)]
+                + connector.settings.map { field in
+                    SettingEntry(id: SettingEntry.connectorID(connector.id, field.key), pane: .connectors,
+                                 title: field.label, section: connector.name, keywords: connector.id + " " + field.key)
+                }
+        }
     }
 
     @ObservationIgnored private var seenDataVersion: Int64 = 0
@@ -208,8 +269,10 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
-                guard let version = try? self.store.dataVersion(), version != self.seenDataVersion else { continue }
+                if self.connectorHub.generation() != self.seenConnectorGeneration { self.reloadConnectors() }
+                // Do not wait on the store mutex while a drop is animating/persisting.
                 guard self.dragging == nil, self.renamingTaskID == nil, self.projectDraft == nil else { continue }
+                guard let version = try? self.store.dataVersion(), version != self.seenDataVersion else { continue }
                 self.seenDataVersion = version
                 self.reload()
             }
@@ -282,17 +345,20 @@ final class AppModel {
 
     func lanes(forProject projectID: String) -> [Lane] {
         if projectID == selectedProject?.id { return lanes }
+        _ = storeRevision
         return attempt { try store.lanes(projectId: projectID) } ?? []
     }
 
     func labels(forProject projectID: String) -> [TaskLabel] {
         if projectID == selectedProject?.id { return labels }
+        _ = storeRevision
         return attempt { try store.labels(projectId: projectID) } ?? []
     }
 
 
     func tasks(forProject projectID: String) -> [TaskItem] {
         if projectID == selectedProject?.id { return tasks }
+        _ = storeRevision
         return attempt { try store.tasks(projectId: projectID) } ?? []
     }
 
@@ -327,6 +393,7 @@ final class AppModel {
 
     func modules(forProject projectID: String) -> [Module] {
         if projectID == selectedProject?.id { return modules }
+        _ = storeRevision
         return attempt { try store.modules(projectId: projectID) } ?? []
     }
 
@@ -357,6 +424,8 @@ final class AppModel {
     }
 
     func reloadTasks() {
+        taskRevision &+= 1
+        storeRevision &+= 1
         switch destination {
         case .project(let id):
             lanes = attempt { try store.lanes(projectId: id) } ?? []
@@ -442,14 +511,44 @@ final class AppModel {
 
     /// Takes a saved task back from the store.
     func replaceLocally(_ task: TaskItem, at index: Int) {
+        taskRevision &+= 1
         tasks[index] = task
+        tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
+    }
+
+    /// Publish only the fields owned by a move. Preserve any title/label edits made while the
+    /// write was in flight, and leave a different project's currently loaded board alone.
+    func acceptBoardMove(_ result: BoardMoveResult, ifUnchangedSince revision: UInt64) {
+        // A concurrent edit or navigation may have changed ordering after this write began.
+        // Only that exceptional path needs an authoritative reload, after the worker has finished.
+        guard taskRevision == revision, let destination = result.destination else { reloadTasks(); return }
+        let saved = result.task
+        guard let taskIndex = tasks.firstIndex(where: { $0.id == saved.id }) else { return }
+        taskRevision &+= 1
+        var moved = tasks[taskIndex]
+        moved.laneId = saved.laneId
+        moved.status = saved.status
+        moved.completedAt = saved.completedAt
+        if let change = result.swimlaneChange {
+            switch change {
+            case .module: moved.moduleId = saved.moduleId
+            case .priority: moved.priority = saved.priority
+            case .label: moved.labelIds = saved.labelIds
+            }
+        }
+        let ranks = Dictionary(uniqueKeysWithValues: destination.map { ($0.id, $0.sortOrder) })
+        tasks[taskIndex] = moved
+        for i in tasks.indices {
+            if let rank = ranks[tasks[i].id] { tasks[i].sortOrder = rank }
+        }
+        tasks.sort { $0.sortOrder < $1.sortOrder }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
     }
 
     // MARK: One thing open at a time
 
     enum Presentation {
-        case search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
+        case commit, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
     }
 
@@ -461,6 +560,7 @@ final class AppModel {
         guard !isClosingPresentations else { return }
         isClosingPresentations = true
         defer { isClosingPresentations = false }
+        if kept != .commit { commitBeingViewed = nil }
         if kept != .search { isSearching = false }
         if kept != .newTask { taskDraft = nil }
         if kept != .themeEditor { themeEditorProjectID = nil }

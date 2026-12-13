@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, Lane, Module, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
-    ThemeMode,
+    AgentSession, Cycle, Lane, Module, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
+    TaskStatus, ThemeMode,
 };
 
 const META_BASE_SNAPSHOT: &str = "base_snapshot";
@@ -291,11 +291,16 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
             sort_order: t.sort_order,
             created_at: t.created_at,
             completed_at: t.completed_at,
+            commit_id: None,
+            commit_date: None,
             label_ids: t.label_ids.clone(),
             kind: parse_kind(&t.kind),
             cycle_id: t.cycle_id.clone(),
             module_id: t.module_id.clone(),
             archived_at: t.archived_at,
+            agent: String::new(),
+            agent_session: AgentSession::None,
+            agent_claim: String::new(),
         };
         db::upsert_task(&transaction, &task)?;
         db::set_task_labels(&transaction, &task.id, &task.label_ids)?;
@@ -324,8 +329,11 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
             field: h.field.clone(),
             old_value: h.old_value.clone(),
             new_value: h.new_value.clone(),
+            actor: String::new(),
+            outcome: String::new(),
+            seq: 0,
         };
-        db::record_change(&transaction, &change)?;
+        db::record_change(&transaction, &change, false)?;
     }
 
     db::replace_tombstones(&transaction, &snap.tombstones)?;

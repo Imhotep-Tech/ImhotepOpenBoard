@@ -20,7 +20,7 @@
 
 ### Phase 1: Rust Core — Today & Encrypted Sync Engine — ✅ Completed
 - [x] Standalone `openboard-sync` crate (PBKDF2-HMAC-SHA256 + AES-256-GCM envelope, deterministic snapshots, deletion tombstones, 3-way field-level merge, conflict resolution engine).
-- [x] SQLite Migration #9 (`task.today_date`, `sync_meta`, `sync_tombstone`) and Export format v9 (backward-compatible with v1–v8).
+- [x] SQLite Migration #21 (`task.today_date`, `sync_meta`, `sync_tombstone`) and Export format v14 (backward-compatible with v1–v13).
 - [x] UniFFI-exported Today APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
 - [x] 61 passing Rust tests, zero clippy warnings, clean macOS `./build.sh` release build.
 

@@ -11,6 +11,11 @@ import SwiftUI
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     var placeholder = ""
+    /// The editor's own bounds: it grows with its text between these and scrolls past the cap.
+    /// (Sizing the view itself keeps it top aligned; a `.frame` around it would center it.)
+    /// Without a `maxHeight` it is always as tall as its text.
+    var minHeight: CGFloat = 0
+    var maxHeight: CGFloat?
     /// Called when the editor gains (true) or loses (false) the keyboard.
     var onFocusChange: (Bool) -> Void = { _ in }
 
@@ -19,7 +24,7 @@ struct MarkdownEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         // TextKit 1, for the layout manager delegate that hides Markdown characters.
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = MarkdownLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
@@ -47,7 +52,12 @@ struct MarkdownEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        // The theme can differ from the system's scheme; the text view resolves its label colors
+        // (text and placeholder) against this appearance.
+        scroll.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+        // The editor scrolls once its text passes `maxHeight`; the overlay scroller takes no width.
+        scroll.hasVerticalScroller = maxHeight != nil
+        scroll.scrollerStyle = .overlay
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         context.coordinator.view = view
@@ -55,19 +65,29 @@ struct MarkdownEditor: NSViewRepresentable {
         return scroll
     }
 
-    /// As tall as its text, so a note grows instead of scrolling inside its box (a `frame` can still cap it).
+    /// Up to its text's height, kept between `minHeight` and `maxHeight`; past the cap the text
+    /// scrolls inside the editor instead of growing its box. A `frame(maxHeight:)` can't cap it:
+    /// SwiftUI doesn't clip, so a taller editor draws over its neighbours.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
         guard let view = scroll.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer,
               let width = proposal.width, width > 0
         else { return nil }
         container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
-        let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        return CGSize(width: width, height: ceil(height))
+        let content = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
+        let height = min(max(ceil(content), minHeight), maxHeight ?? .greatestFiniteMagnitude)
+        // Keep the document view as tall as its text so it scrolls inside the capped editor.
+        let document = max(height, ceil(content))
+        if view.frame.height != document {
+            view.frame.size.height = document
+        }
+        return CGSize(width: width, height: height)
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        scroll.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+        scroll.hasVerticalScroller = maxHeight != nil
         guard let view = scroll.documentView as? MarkdownTextView else { return }
         view.placeholder = placeholder
         if view.string != text {
@@ -140,7 +160,10 @@ struct MarkdownEditor: NSViewRepresentable {
                 let character = characterIndexes[index]
                 guard character < storage.length else { continue }
                 if storage.attribute(.markdownHidden, at: character, effectiveRange: nil) != nil {
-                    newProperties[index] = .null
+                    // A control character with no advance (below), not a `.null` glyph: TextKit
+                    // measures a line that starts with a null glyph wrong, so a wrapped line's
+                    // code box and strikethrough landed at the margin.
+                    newProperties[index] = .controlCharacter
                     changed = true
                 } else if let symbol = storage.attribute(.markdownSymbol, at: character, effectiveRange: nil) as? String {
                     let glyphFont = storage.attribute(.font, at: character, effectiveRange: nil) as? NSFont ?? font
@@ -155,6 +178,17 @@ struct MarkdownEditor: NSViewRepresentable {
             guard changed else { return 0 }
             layoutManager.setGlyphs(newGlyphs, properties: newProperties, characterIndexes: characterIndexes, font: font, forGlyphRange: glyphRange)
             return count
+        }
+
+        // A hidden Markdown character takes no room.
+        func layoutManager(
+            _ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
+            forControlCharacterAt charIndex: Int
+        ) -> NSLayoutManager.ControlCharacterAction {
+            guard let storage = layoutManager.textStorage, charIndex < storage.length,
+                  storage.attribute(.markdownHidden, at: charIndex, effectiveRange: nil) != nil
+            else { return action }
+            return .zeroAdvancement
         }
     }
 }
@@ -286,7 +320,7 @@ final class MarkdownTextView: NSTextView {
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: MarkdownStyler.bodyFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor.placeholderTextColor,
         ]
         (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: attributes)
     }
@@ -299,6 +333,51 @@ extension NSAttributedString.Key {
     static let markdownSymbol = NSAttributedString.Key("OAMarkdownSymbol")
     /// The number of the code block a line belongs to, its fence lines included.
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
+    /// Inline code, drawn on a rounded box by `MarkdownLayoutManager`.
+    nonisolated static let markdownInlineCode = NSAttributedString.Key("OAMarkdownInlineCode")
+}
+
+/// Draws inline code on a rounded box on each line it covers, as wide as its glyphs. The
+/// `.backgroundColor` attribute filled code that wraps out to the right margin and back across a
+/// list item's indent.
+nonisolated final class MarkdownLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        // The boxes go first, so the selection draws over them.
+        if let storage = textStorage {
+            let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            storage.enumerateAttribute(.markdownInlineCode, in: characters) { value, range, _ in
+                guard value != nil else { return }
+                let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                enumerateLineFragments(forGlyphRange: glyphs) { _, _, container, lineGlyphs, _ in
+                    let piece = self.trimmed(NSIntersectionRange(glyphs, lineGlyphs))
+                    guard piece.length > 0 else { return }
+                    let box = self.boundingRect(forGlyphRange: piece, in: container)
+                        .offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: 0)
+                    MarkdownStyler.codeBackground.setFill()
+                    NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// `range` without the hidden or blank glyphs at either end.
+    private func trimmed(_ range: NSRange) -> NSRange {
+        var start = range.location
+        var end = NSMaxRange(range)
+        while start < end, isBlank(start) { start += 1 }
+        while end > start, isBlank(end - 1) { end -= 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    private func isBlank(_ glyph: Int) -> Bool {
+        if !propertyForGlyph(at: glyph).isDisjoint(with: [.null, .controlCharacter]) { return true }
+        guard let storage = textStorage else { return true }
+        let character = characterIndexForGlyph(at: glyph)
+        guard character < storage.length else { return true }
+        let unit = (storage.string as NSString).character(at: character)
+        return UnicodeScalar(unit).map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+    }
 }
 
 /// Sets the attributes Live Preview needs: styles everywhere, and hidden characters and symbols on
@@ -344,7 +423,7 @@ enum MarkdownStyler {
             func absolute(_ range: NSRange) -> NSRange { NSRange(location: line.location + range.location, length: range.length) }
             // ```code``` on one line is inline code, not a fence.
             if !inFence, let match = oneLineFence.firstMatch(in: raw, range: local) {
-                storage.addAttributes([.font: codeFont, .backgroundColor: codeBackground], range: absolute(match.range(at: 2)))
+                storage.addAttributes([.font: codeFont, .markdownInlineCode: true], range: absolute(match.range(at: 2)))
                 for marker in [match.range(at: 1), match.range(at: 3)] {
                     storage.addAttributes([.font: codeFont, .foregroundColor: NSColor.secondaryLabelColor], range: absolute(marker))
                     if !isActive { storage.addAttribute(.markdownHidden, value: true, range: absolute(marker)) }
@@ -385,7 +464,7 @@ enum MarkdownStyler {
         storage.endEditing()
     }
 
-    private static var codeBackground: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.12) }
+    nonisolated static var codeBackground: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.12) }
 
     /// A fence line with a language, away from the caret: the language, small.
     private static let fenceLabel: [NSAttributedString.Key: Any] = {
@@ -416,6 +495,46 @@ enum MarkdownStyler {
         return style
     }()
 
+    /// How far each level of a nested list sits in: two spaces (or half a tab) of Markdown indent.
+    static let listLevelIndent: CGFloat = 18
+
+    private static func textWidth(_ string: String) -> CGFloat {
+        ceil(NSAttributedString(string: string, attributes: [.font: bodyFont]).size().width)
+    }
+
+    /// The width of a list symbol as the layout manager delegate draws it: the body font's glyph.
+    private static func symbolWidth(_ symbol: String) -> CGFloat {
+        var unichars = Array(symbol.utf16)
+        var glyph = CGGlyph()
+        guard CTFontGetGlyphsForCharacters(bodyFont as CTFont, &unichars, &glyph, 1) else { return textWidth("-") }
+        var advance = CGSize.zero
+        CTFontGetAdvancesForGlyphs(bodyFont as CTFont, .horizontal, &glyph, &advance, 1)
+        return ceil(advance.width)
+    }
+
+    /// Lines a list item up: its marker one level in per two spaces of Markdown indent, and its
+    /// wrapped lines under its text, not under the marker. `match` starts with the leading
+    /// whitespace as group 1; `shownMarkerWidth` is the marker and its spaces as drawn away from the caret.
+    private static func indentList(_ storage: NSTextStorage, raw: String, line: NSRange, match: NSTextCheckingResult, shownMarkerWidth: CGFloat, isActive: Bool) {
+        let leading = (raw as NSString).substring(with: match.range(at: 1))
+        let columns = leading.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+        let indent = CGFloat(columns / 2) * listLevelIndent
+        let style = NSMutableParagraphStyle()
+        if isActive {
+            // The raw Markdown shows, leading spaces included: the marker stays where it was.
+            let leadingWidth = textWidth(leading)
+            style.firstLineHeadIndent = max(0, indent - leadingWidth)
+            style.headIndent = style.firstLineHeadIndent + textWidth((raw as NSString).substring(with: match.range))
+        } else {
+            if match.range(at: 1).length > 0 {
+                storage.addAttribute(.markdownHidden, value: true, range: NSRange(location: line.location + match.range(at: 1).location, length: match.range(at: 1).length))
+            }
+            style.firstLineHeadIndent = indent
+            style.headIndent = indent + shownMarkerWidth
+        }
+        storage.addAttribute(.paragraphStyle, value: style, range: line)
+    }
+
     private static func styleLine(_ storage: NSTextStorage, raw: String, line: NSRange, isActive: Bool) {
         let local = NSRange(location: 0, length: (raw as NSString).length)
         func absolute(_ range: NSRange) -> NSRange { NSRange(location: line.location + range.location, length: range.length) }
@@ -438,12 +557,15 @@ enum MarkdownStyler {
             let isDone = (raw as NSString).substring(with: match.range(at: 3)) != " "
             let box = NSRange(location: match.range(at: 2).location, length: match.range.length - match.range(at: 2).location + match.range.location)
             dim(box)
+            let symbol = isDone ? "☑" : "□"
             if !isActive {
                 // "- [ ] " becomes one box: the dash draws the symbol, the rest takes no room.
-                storage.addAttribute(.markdownSymbol, value: isDone ? "☑" : "□", range: absolute(NSRange(location: box.location, length: 1)))
+                storage.addAttribute(.markdownSymbol, value: symbol, range: absolute(NSRange(location: box.location, length: 1)))
                 storage.addAttribute(.foregroundColor, value: isDone ? NSColor.controlAccentColor : NSColor.secondaryLabelColor, range: absolute(NSRange(location: box.location, length: 1)))
                 hide(NSRange(location: box.location + 1, length: box.length - 2))
             }
+            let shown = symbolWidth(symbol) + textWidth((raw as NSString).substring(with: NSRange(location: NSMaxRange(box) - 1, length: 1)))
+            indentList(storage, raw: raw, line: line, match: match, shownMarkerWidth: shown, isActive: isActive)
             let rest = NSRange(location: match.range.length, length: local.length - match.range.length)
             if isDone, rest.length > 0 {
                 storage.addAttributes([
@@ -459,9 +581,13 @@ enum MarkdownStyler {
                 storage.addAttribute(.markdownSymbol, value: "•", range: absolute(marker))
                 storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: absolute(marker))
             }
+            let spaces = (raw as NSString).substring(with: NSRange(location: NSMaxRange(marker), length: NSMaxRange(match.range) - NSMaxRange(marker)))
+            indentList(storage, raw: raw, line: line, match: match, shownMarkerWidth: symbolWidth("•") + textWidth(spaces), isActive: isActive)
             contentStart = match.range.length
         } else if let match = numbered.firstMatch(in: raw, range: local) {
             storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: absolute(match.range))
+            let number = (raw as NSString).substring(with: NSRange(location: NSMaxRange(match.range(at: 1)), length: NSMaxRange(match.range) - NSMaxRange(match.range(at: 1))))
+            indentList(storage, raw: raw, line: line, match: match, shownMarkerWidth: textWidth(number), isActive: isActive)
             contentStart = match.range.length
         } else if let match = quote.firstMatch(in: raw, range: local) {
             dim(match.range)
@@ -488,7 +614,7 @@ enum MarkdownStyler {
         var codeRanges: [NSRange] = []
         for match in code.matches(in: raw, range: content) {
             codeRanges.append(match.range)
-            storage.addAttributes([.font: codeFont, .backgroundColor: codeBackground], range: absolute(match.range(at: 1)))
+            storage.addAttributes([.font: codeFont, .markdownInlineCode: true], range: absolute(match.range(at: 1)))
             let open = NSRange(location: match.range.location, length: 1)
             let close = NSRange(location: NSMaxRange(match.range) - 1, length: 1)
             for marker in [open, close] {
