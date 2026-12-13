@@ -3,21 +3,27 @@
 // [data-fact-href] elements from it. The Pages workflow sets `version` from
 // build.sh on every deploy, so a release needs no edit here.
 window.FACTS = {
-  name: "OpenBoard",
-  version: "0.1.0",
+  name: "ImhotepOpenBoard",
+  brand: "Imhotep Tech",
+  version: "1.0.0",
   macos: "macOS 15 or later",
-  // Measured on a MacBook Air (M1, 16 GB): the installed app, the agent command inside it included.
-  appSize: "3.6 MB",
+  // Measured on the built macOS release DMG: the installed app, the agent command inside it included.
+  appSize: "4.4 MB",
   // Idle, a minute after launch with sample data: CPU from process time, memory from `footprint`.
   idleCpu: "0.03%",
   idleRam: "45 MB",
   accounts: "0",
-  repo: "https://github.com/igorsyrbu/openboard",
-  // The release workflow attaches a copy without the version to every release, so this never changes.
-  dmg: "https://github.com/igorsyrbu/openboard/releases/latest/download/OpenBoard.dmg",
-  releases: "https://github.com/igorsyrbu/openboard/releases",
-  build: "https://github.com/igorsyrbu/openboard#build-from-source",
-  license: "https://github.com/igorsyrbu/openboard/blob/main/LICENSE",
+  repo: "https://github.com/Imhotep-Tech/ImhotepOpenBoard",
+  issues: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/issues",
+  // release.sh attaches a versionless copy alongside the versioned artifacts on every release.
+  dmg: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases/latest/download/ImhotepOpenBoard.dmg",
+  apk: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases/latest/download/ImhotepOpenBoard-android-arm64.apk",
+  releases: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/releases",
+  build: "https://github.com/Imhotep-Tech/ImhotepOpenBoard#build-from-source",
+  syncGuide: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/SYNC_SETUP.md",
+  agentsGuide: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/AGENTS.md",
+  license: "https://github.com/Imhotep-Tech/ImhotepOpenBoard/blob/main/LICENSE",
+  upstream: "https://github.com/igorsyrbu/openboard",
 };
 
 (() => {
