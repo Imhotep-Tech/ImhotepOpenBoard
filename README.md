@@ -188,6 +188,17 @@ dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
 To connect an MCP client on Windows, use the full path to `bin\openboard.exe` as the
 command and `mcp` as its only argument. It uses the same local database as the app.
 
+### Local Release Builds (macOS `.dmg` + Android `.apk`)
+
+Build both release artifacts locally on your MacBook without using GitHub Actions quota:
+
+```bash
+./release.sh                     # builds dist/ImhotepOpenBoard-1.0.0.dmg & dist/ImhotepOpenBoard-1.0.0-android-arm64.apk
+VERSION=1.1.0 ./release.sh       # custom version
+./release.sh --install           # also install the APK onto a connected phone via ADB
+./release.sh --upload            # optionally upload to GitHub Releases via `gh`
+```
+
 ### Development & testing
 
 ```bash
