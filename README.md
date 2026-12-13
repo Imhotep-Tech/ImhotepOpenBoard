@@ -174,14 +174,17 @@ build output.
 
 On Windows, install Rust, the .NET 8 SDK, and Visual Studio 2022 Build Tools with the
 Desktop development with C++ workload and the Windows SDK. Run these commands from a
-Developer PowerShell at the repository root.
+Developer PowerShell at the repository root. `dotnet` runs from `windows/`, where `global.json`
+pins the SDK (dotnet looks for it only in the current folder and its parents).
 
 ```powershell
 Push-Location core
 cargo build --release --locked --lib --bin openboard
 Pop-Location
-dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
-  -o dist/OpenBoard-windows-x64
+Push-Location windows
+dotnet publish src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+  -o ../dist/OpenBoard-windows-x64
+Pop-Location
 & .\dist\OpenBoard-windows-x64\OpenBoard.exe
 ```
 
@@ -257,7 +260,7 @@ Agents use the same names and rules as the app, and archive instead of delete. T
 ## How it's built
 
 ```text
-SwiftUI app (Sources/OpenBoard)    GTK 4 app (linux/, Rust)    WinUI 3 app (windows/, C#)
+SwiftUI app (mac/)                 GTK 4 app (linux/, Rust)    WinUI 3 app (windows/, C#)
    |  Swift bindings (UniFFI)         |  direct crate dep         |  JSON C ABI (core/src/ffi.rs)
 Rust core (core/): models, rules, SQLite, export and import, the agent command
 ```
