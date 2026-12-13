@@ -31,9 +31,9 @@ then CPU and memory a minute after launch with the window open.
 
 ImhotepOpenBoard builds on [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard) while keeping its native speed, local SQLite storage, and zero-server philosophy:
 
-- **Today & My Tasks** *(Core ✅, macOS ✅)*: Standalone personal tasks stored in their own `personal_task` table (no project required!) with **Today**, **Tomorrow**, and **Upcoming** tabs plus any-date scheduling (`⌘T`) — future tasks automatically surface in **Today** when their date arrives, and unfinished items carry over with a subtle **"From yesterday"** badge. You can also pull any project task into Today.
-- **Zero-Backend End-to-End Encrypted Sync** *(Core ✅, macOS ✅)*: Syncs asynchronously across Mac, Android, and Web through your own **private GitHub repository** (no deployed backend or unified database). All data is encrypted client-side with **PBKDF2-HMAC-SHA256 + AES-256-GCM** (credentials stored in macOS Keychain) and merged via a **3-way field-level merge engine** (`core/openboard-sync/`) that auto-merges non-overlapping edits and surfaces true conflicts in a side-by-side resolution UI.
-- **Static Offline-First Web PWA** *(Planned)*: Static React + TypeScript (Vite) PWA using IndexedDB + `openboard-sync` compiled to WASM.
+- **Today & My Tasks** *(Core ✅, macOS ✅, Web PWA ✅)*: Standalone personal tasks stored in their own `personal_task` table (no project required!) with **Today**, **Tomorrow**, and **Upcoming** tabs plus any-date scheduling (`⌘T`) — future tasks automatically surface in **Today** when their date arrives, and unfinished items carry over with a subtle **"From yesterday"** badge. You can also pull any project task into Today.
+- **Zero-Backend End-to-End Encrypted Sync** *(Core ✅, macOS ✅, Web PWA ✅)*: Syncs asynchronously across Mac, Android, and Web through your own **private GitHub repository** (no deployed backend or unified database). All data is encrypted client-side with **PBKDF2-HMAC-SHA256 + AES-256-GCM** (credentials stored in macOS Keychain / browser IndexedDB) and merged via a **3-way field-level merge engine** (`core/openboard-sync/`, compiled natively and to WASM via `core/openboard-sync-wasm/`) that auto-merges non-overlapping edits and surfaces true conflicts in a side-by-side resolution UI.
+- **Static Offline-First Web PWA** *(Web PWA ✅)*: Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA in `web/` using IndexedDB + `openboard-sync-wasm` (WASM) + direct GitHub Contents API sync.
 - **Native Android App** *(Planned)*: Native Kotlin + Jetpack Compose app powered by `openboard-core` via UniFFI.
 
 See **[ROADMAP.md](ROADMAP.md)** for the full architecture and phase-by-phase progress.
@@ -199,6 +199,14 @@ cargo test --workspace
 # Run the macOS app against a safe throwaway /tmp database with sample data
 rm -f /tmp/openboard-dev.sqlite*
 APP_STORE=/tmp/openboard-dev.sqlite APP_SEED=1 ~/Applications/ImhotepOpenBoard.app/Contents/MacOS/OpenBoard
+
+# Web PWA (rebuild WASM, run dev server, tests, and static production build)
+./web/build-wasm.sh            # requires: rustup target add wasm32-unknown-unknown && brew install wasm-pack
+cd web
+npm install
+npm run dev                    # http://localhost:5173
+npm test                       # Vitest suite
+npm run build                  # outputs static PWA + Service Worker into web/dist/
 ```
 
 ## Staying up to date with upstream

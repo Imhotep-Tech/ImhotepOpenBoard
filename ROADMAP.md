@@ -31,12 +31,12 @@
 - [x] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Base / Custom resolution.
 - [x] **ImhotepOpenBoard v1.0.0 macOS Branding**: App bundle renamed to `ImhotepOpenBoard.app` (`com.imhoteptech.openboard`, version `1.0.0`) with the Black & Yellow Imhotep Tech logo (`assets/imhotep-openboard-logo.png`) baked into `AppIcon.icns` and shown in the Dock by default.
 
-### Phase 3: Static Offline-First Web PWA (`web/`) — 🔄 Next
-- [ ] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync`).
-- [ ] Static React + TypeScript (Vite) PWA with Service Worker + IndexedDB local storage and direct GitHub API sync (deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
-- [ ] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes, Search (`⌘K`), Labels & Modules filters, Sync settings, and Conflict Resolution UI.
+### Phase 3: Static Offline-First Web PWA (`web/`) — ✅ Completed
+- [x] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync` built via `web/build-wasm.sh` into `web/src/wasm/`).
+- [x] Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA with Service Worker + IndexedDB local storage (`web/src/db.ts`) and direct GitHub Contents API sync (`web/src/sync.ts`, deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
+- [x] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes (Write / Preview), Search (`⌘K`), Labels & Modules filters, Settings › Sync (Dark & Light theme + JSON backup), and Conflict Resolution modal.
 
-### Phase 4: Native Android App (`android/`) — 📋 Planned
+### Phase 4: Native Android App (`android/`) — 🔄 Next
 - [ ] Native Kotlin + Jetpack Compose + Material 3 app backed by `openboard-core` via UniFFI Kotlin bindings (`cargo-ndk`).
 - [ ] Offline SQLite storage, Android Keystore for GitHub PAT & passphrase, WorkManager background sync.
 - [ ] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (List + Board), Task detail + Markdown notes, Search, Settings/Sync, and Conflict Resolution screen.

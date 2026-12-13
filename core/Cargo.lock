@@ -1072,6 +1072,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openboard-sync-wasm"
+version = "0.1.0"
+dependencies = [
+ "openboard-sync",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "openssl"
 version = "0.10.82"
 source = "registry+https://github.com/rust-lang/crates.io-index"
