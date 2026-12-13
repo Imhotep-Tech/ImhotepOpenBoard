@@ -7,8 +7,8 @@ use crate::clock::Clock;
 use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS,
+    PersonalTask, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -35,6 +35,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     add_outside_links,
     add_connector_state,
     add_today_and_sync,
+    add_personal_tasks,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -391,6 +392,26 @@ fn add_today_and_sync(conn: &Connection) -> Result<(), CoreError> {
             deleted_at  INTEGER NOT NULL,
             PRIMARY KEY (entity_kind, entity_id)
         );
+        ",
+    )?;
+    Ok(())
+}
+
+/// Standalone personal tasks ("My Tasks"), independent of any project, scheduled by date.
+fn add_personal_tasks(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE personal_task (
+            id             TEXT PRIMARY KEY,
+            title          TEXT NOT NULL,
+            notes          TEXT NOT NULL DEFAULT '',
+            scheduled_date TEXT NOT NULL,
+            priority       TEXT NOT NULL DEFAULT 'none',
+            sort_order     INTEGER NOT NULL,
+            created_at     INTEGER NOT NULL,
+            completed_at   INTEGER
+        );
+        CREATE INDEX personal_task_by_date ON personal_task (scheduled_date, sort_order);
         ",
     )?;
     Ok(())
@@ -1541,6 +1562,107 @@ pub(crate) fn delete_sync_meta(conn: &Connection, key: &str) -> Result<(), CoreE
 pub(crate) fn clear_all_sync_meta(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM sync_meta", [])?;
     Ok(())
+}
+
+const PERSONAL_TASK_COLUMNS: &str = "id, title, notes, scheduled_date, priority, sort_order, created_at, completed_at";
+
+fn personal_task_from_row(row: &Row) -> rusqlite::Result<PersonalTask> {
+    Ok(PersonalTask {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        notes: row.get(2)?,
+        scheduled_date: row.get(3)?,
+        priority: row.get(4)?,
+        sort_order: row.get(5)?,
+        created_at: row.get(6)?,
+        completed_at: row.get(7)?,
+    })
+}
+
+pub(crate) fn all_personal_tasks(conn: &Connection) -> Result<Vec<PersonalTask>, CoreError> {
+    let sql = format!("SELECT {PERSONAL_TASK_COLUMNS} FROM personal_task ORDER BY scheduled_date ASC, sort_order ASC");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], personal_task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn personal_task(conn: &Connection, id: &str) -> Result<PersonalTask, CoreError> {
+    let sql = format!("SELECT {PERSONAL_TASK_COLUMNS} FROM personal_task WHERE id = ?1");
+    conn.query_row(&sql, [id], personal_task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn next_personal_task_order(conn: &Connection, scheduled_date: &str) -> Result<i64, CoreError> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM personal_task WHERE scheduled_date = ?1",
+        [scheduled_date],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn upsert_personal_task(conn: &Connection, task: &PersonalTask) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO personal_task (id, title, notes, scheduled_date, priority, sort_order, created_at, completed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (id) DO UPDATE SET
+             title = excluded.title, notes = excluded.notes, scheduled_date = excluded.scheduled_date,
+             priority = excluded.priority, sort_order = excluded.sort_order,
+             created_at = excluded.created_at, completed_at = excluded.completed_at",
+    )?
+    .execute(params![
+        task.id,
+        task.title,
+        task.notes,
+        task.scheduled_date,
+        task.priority,
+        task.sort_order,
+        task.created_at,
+        task.completed_at
+    ])?;
+    Ok(())
+}
+
+/// Standalone personal tasks that belong in Today:
+/// - All open (uncompleted) tasks with `scheduled_date <= current_date` (today + carried-over past dates).
+/// - Completed tasks with `scheduled_date == current_date` (completed today).
+pub(crate) fn personal_tasks_for_today(conn: &Connection, current_date: &str) -> Result<Vec<PersonalTask>, CoreError> {
+    let sql = format!(
+        "SELECT {PERSONAL_TASK_COLUMNS} FROM personal_task
+         WHERE (completed_at IS NULL AND scheduled_date <= ?1)
+            OR (completed_at IS NOT NULL AND scheduled_date = ?1)
+         ORDER BY
+           CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END,
+           scheduled_date ASC,
+           sort_order ASC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([current_date], personal_task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Standalone personal tasks scheduled on an exact calendar date (e.g. Tomorrow or any picked date).
+pub(crate) fn personal_tasks_on_date(conn: &Connection, date: &str) -> Result<Vec<PersonalTask>, CoreError> {
+    let sql = format!(
+        "SELECT {PERSONAL_TASK_COLUMNS} FROM personal_task
+         WHERE scheduled_date = ?1
+         ORDER BY
+           CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END,
+           sort_order ASC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([date], personal_task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// All open standalone personal tasks scheduled strictly after `after_date` (Upcoming).
+pub(crate) fn personal_tasks_upcoming(conn: &Connection, after_date: &str) -> Result<Vec<PersonalTask>, CoreError> {
+    let sql = format!(
+        "SELECT {PERSONAL_TASK_COLUMNS} FROM personal_task
+         WHERE completed_at IS NULL AND scheduled_date > ?1
+         ORDER BY scheduled_date ASC, sort_order ASC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([after_date], personal_task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Sets who holds a task. The agent fields change only here: `upsert_task` writes them for a new

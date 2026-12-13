@@ -14,10 +14,11 @@ pub enum TaskStatus {
     Done,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
     /// Files from before format version 3 call this "normal".
+    #[default]
     #[serde(rename = "none", alias = "normal")]
     NoPriority,
     Low,
@@ -335,6 +336,24 @@ pub struct TaskItem {
     /// nothing holds the task. Never exported: a claim in a file is stale.
     #[serde(default, skip_serializing)]
     pub agent_claim: String,
+}
+
+/// A standalone personal task ("My Tasks"), independent of any project, scheduled for a specific
+/// calendar date (`YYYY-MM-DD`). Appears automatically in Today once `scheduled_date <= today`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct PersonalTask {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Calendar date as `YYYY-MM-DD`, with no time zone.
+    pub scheduled_date: String,
+    #[serde(default)]
+    pub priority: Priority,
+    pub sort_order: i64,
+    pub created_at: i64,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the

@@ -20,12 +20,12 @@
 
 ### Phase 1: Rust Core — Today & Encrypted Sync Engine — ✅ Completed
 - [x] Standalone `openboard-sync` crate (PBKDF2-HMAC-SHA256 + AES-256-GCM envelope, deterministic snapshots, deletion tombstones, 3-way field-level merge, conflict resolution engine).
-- [x] SQLite Migration #21 (`task.today_date`, `sync_meta`, `sync_tombstone`) and Export format v14 (backward-compatible with v1–v13).
+- [x] SQLite Migration #21 & #22 (`task.today_date`, `personal_task`, `sync_meta`, `sync_tombstone`) and Export format v15 (backward-compatible with v1–v14).
 - [x] UniFFI-exported Today APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
 - [x] 61 passing Rust tests, zero clippy warnings, clean macOS `./build.sh` release build.
 
 ### Phase 2: macOS App — Today Tab, GitHub Sync & Conflict UI — ✅ Completed
-- [x] Global **Today ("My Day")** view pinned in the sidebar (manual focus list across all projects, **"From yesterday"** carryover badge, one-click keep/remove/clear carried-over, completed-today section, keyboard shortcut `⌘T` & menu/⌘K commands).
+- [x] Global **Today & My Tasks** view pinned in the sidebar (`⌘T`): standalone personal tasks stored in their own `personal_task` table (no project required) with inline quick-add, **Today / Tomorrow / Upcoming** tabs, and any-date scheduling that auto-surfaces in Today when its date arrives — alongside project tasks pulled into Today, **"From yesterday"** carryover badges, and a completed-today section.
 - [x] Quick **Add to Today / Remove from Today** action on task cards, context menu, inspector panel, and create/edit sheet (`⇧⌘Y`).
 - [x] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now (`⇧⌘S`), and automatic background sync (launch, focus/activation, debounced ~8s after edits), plus compact sidebar status/conflict indicator.
 - [x] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Base / Custom resolution.

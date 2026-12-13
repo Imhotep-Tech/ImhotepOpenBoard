@@ -319,6 +319,7 @@ private extension SyncConflictEntityKind {
         case .cycle: "Cycle"
         case .module: "Module"
         case .task: "Task"
+        case .personalTask: "My Task"
         case .pin: "Pin"
         }
     }

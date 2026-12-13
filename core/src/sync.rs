@@ -2,16 +2,16 @@
 use openboard_sync::DEFAULT_PBKDF2_ITERATIONS;
 use openboard_sync::{
     ConflictChoice, ConflictEntityKind, ConflictKind, ConflictResolution, SNAPSHOT_FORMAT, SNAPSHOT_VERSION,
-    SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPin, SyncProject, SyncSnapshot, SyncTask,
-    SyncTaskChange, apply_resolutions, decrypt_snapshot, encrypt_snapshot_with_iterations, merge_snapshots,
+    SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject, SyncSnapshot,
+    SyncTask, SyncTaskChange, apply_resolutions, decrypt_snapshot, encrypt_snapshot_with_iterations, merge_snapshots,
 };
 use rusqlite::Connection;
 
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, ThemeMode,
+    AgentSession, Cycle, Lane, Module, PersonalTask, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
+    TaskLabel, TaskStatus, ThemeMode,
 };
 
 const META_BASE_SNAPSHOT: &str = "base_snapshot";
@@ -29,6 +29,7 @@ pub enum SyncConflictEntityKind {
     Cycle,
     Module,
     Task,
+    PersonalTask,
     Pin,
 }
 
@@ -165,6 +166,19 @@ pub(crate) fn snapshot_from_db(conn: &Connection) -> Result<SyncSnapshot, CoreEr
             archived_at: t.archived_at,
         })
         .collect();
+    let personal_tasks = db::all_personal_tasks(conn)?
+        .into_iter()
+        .map(|t| SyncPersonalTask {
+            id: t.id,
+            title: t.title,
+            notes: t.notes,
+            scheduled_date: t.scheduled_date,
+            priority: priority_to_str(t.priority).to_string(),
+            sort_order: t.sort_order,
+            created_at: t.created_at,
+            completed_at: t.completed_at,
+        })
+        .collect();
     let pins = db::pins(conn, None)?
         .into_iter()
         .map(|p| SyncPin {
@@ -197,6 +211,7 @@ pub(crate) fn snapshot_from_db(conn: &Connection) -> Result<SyncSnapshot, CoreEr
         cycles,
         modules,
         tasks,
+        personal_tasks,
         pins,
         history,
         tombstones,
@@ -209,6 +224,7 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
     let transaction = conn.transaction()?;
     transaction.execute_batch(
         "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task_label; DELETE FROM task;
+         DELETE FROM personal_task;
          DELETE FROM label; DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
     )?;
 
@@ -308,6 +324,20 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
 
     for p in &snap.projects {
         db::sync_next_number(&transaction, &p.id)?;
+    }
+
+    for t in &snap.personal_tasks {
+        let task = PersonalTask {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            notes: t.notes.clone(),
+            scheduled_date: t.scheduled_date.clone(),
+            priority: parse_priority(&t.priority),
+            sort_order: t.sort_order,
+            created_at: t.created_at,
+            completed_at: t.completed_at,
+        };
+        db::upsert_personal_task(&transaction, &task)?;
     }
 
     for pin in &snap.pins {
@@ -500,6 +530,7 @@ fn snapshots_equal_ignoring_timestamp(a: &SyncSnapshot, b: &SyncSnapshot) -> boo
         && a.cycles == b.cycles
         && a.modules == b.modules
         && a.tasks == b.tasks
+        && a.personal_tasks == b.personal_tasks
         && a.pins == b.pins
         && a.history == b.history
         && a.tombstones == b.tombstones
@@ -515,6 +546,7 @@ fn to_conflict_record(c: SyncConflict) -> SyncConflictRecord {
             ConflictEntityKind::Cycle => SyncConflictEntityKind::Cycle,
             ConflictEntityKind::Module => SyncConflictEntityKind::Module,
             ConflictEntityKind::Task => SyncConflictEntityKind::Task,
+            ConflictEntityKind::PersonalTask => SyncConflictEntityKind::PersonalTask,
             ConflictEntityKind::Pin => SyncConflictEntityKind::Pin,
         },
         entity_id: c.entity_id,

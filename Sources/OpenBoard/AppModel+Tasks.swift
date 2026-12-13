@@ -257,6 +257,53 @@ extension AppModel {
         syncController.notifyLocalMutation()
     }
 
+    // MARK: Standalone Personal Tasks ("My Tasks")
+
+    func createPersonalTask(
+        title: String,
+        scheduledDate: String,
+        notes: String = "",
+        priority: Priority = .noPriority
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard attempt({
+            try store.createPersonalTask(
+                title: trimmed,
+                scheduledDate: scheduledDate,
+                notes: notes,
+                priority: priority
+            )
+        }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func updatePersonalTask(_ task: PersonalTask) {
+        guard attempt({ try store.updatePersonalTask(task: task) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func togglePersonalTaskCompleted(_ task: PersonalTask) {
+        let completed = task.completedAt == nil
+        guard attempt({ try store.setPersonalTaskCompleted(id: task.id, completed: completed) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func reschedulePersonalTask(_ task: PersonalTask, to date: String) {
+        guard attempt({ try store.reschedulePersonalTask(id: task.id, scheduledDate: date) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func deletePersonalTask(_ task: PersonalTask) {
+        guard attempt({ try store.deletePersonalTask(id: task.id) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
     // MARK: Export and import
 
     func exportJSON() -> String? {

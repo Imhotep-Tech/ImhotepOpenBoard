@@ -6,20 +6,21 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors,
-    required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS,
+    PersonalTask, Pin, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
-/// version 13 History outcomes and outside links, version 14 Today ("My Day") date.
+/// version 13 History outcomes and outside links, version 14 Today ("My Day") date,
+/// version 15 standalone personal tasks.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +52,8 @@ struct ExportFile {
     #[serde(default)]
     modules: Vec<Module>,
     tasks: Vec<TaskItem>,
+    #[serde(default)]
+    personal_tasks: Vec<PersonalTask>,
     #[serde(default)]
     pins: Vec<Pin>,
     #[serde(default)]
@@ -104,6 +107,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         cycles: db::cycles(connection, only)?,
         modules: db::modules(connection, only)?,
         tasks: exported_tasks,
+        personal_tasks: if only.is_none() { db::all_personal_tasks(connection)? } else { Vec::new() },
         pins: db::pins(connection, only)?,
         history,
         links,
@@ -164,7 +168,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
-            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM personal_task; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -303,6 +307,9 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_outside_link(&transaction, &link)?;
         }
     }
+    for task in &file.personal_tasks {
+        db::upsert_personal_task(&transaction, task)?;
+    }
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -436,6 +443,14 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
         }
         if !task_ids.insert(task.id.as_str()) {
             return Err(CoreError::import(format!("Task id {} appears twice.", task.id)));
+        }
+    }
+    let mut personal_ids = HashSet::new();
+    for task in &file.personal_tasks {
+        required_text(&task.title, "Task title").map_err(as_import_error)?;
+        validate_date(&task.scheduled_date).map_err(as_import_error)?;
+        if !personal_ids.insert(task.id.as_str()) {
+            return Err(CoreError::import(format!("Personal task id {} appears twice.", task.id)));
         }
     }
     Ok(())

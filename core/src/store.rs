@@ -8,9 +8,10 @@ use serde_json::json;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, Pin, PinKind,
-    Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_claim_key,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, PersonalTask, Pin,
+    PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+    normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::sync::{self, SyncConflictRecord, SyncConflictResolution, SyncMergeOutcome, SyncStatusInfo};
@@ -522,6 +523,114 @@ impl ProjectStore {
     pub fn clear_carried_over_today(&self, current_date: String) -> Result<u32, CoreError> {
         validate_date(&current_date)?;
         db::clear_carried_over_today(&self.connection(), &current_date)
+    }
+
+    // MARK: Standalone Personal Tasks ("My Tasks", independent of projects)
+
+    /// Creates a standalone personal task scheduled for `scheduled_date` (`YYYY-MM-DD`).
+    pub fn create_personal_task(
+        &self,
+        title: String,
+        scheduled_date: String,
+        notes: String,
+        priority: Priority,
+    ) -> Result<PersonalTask, CoreError> {
+        let title = required_text(&title, "Task title")?;
+        validate_date(&scheduled_date)?;
+        let connection = self.connection();
+        let task = PersonalTask {
+            id: db::new_id(),
+            title,
+            notes,
+            sort_order: db::next_personal_task_order(&connection, &scheduled_date)?,
+            scheduled_date,
+            priority,
+            created_at: db::now_millis(),
+            completed_at: None,
+        };
+        db::upsert_personal_task(&connection, &task)?;
+        Ok(task)
+    }
+
+    /// Updates title, notes, scheduled date, priority, and completion state of a standalone personal task.
+    pub fn update_personal_task(&self, task: PersonalTask) -> Result<PersonalTask, CoreError> {
+        let title = required_text(&task.title, "Task title")?;
+        validate_date(&task.scheduled_date)?;
+        let connection = self.connection();
+        let saved = db::personal_task(&connection, &task.id)?;
+        let updated = PersonalTask {
+            title,
+            notes: task.notes,
+            scheduled_date: task.scheduled_date,
+            priority: task.priority,
+            completed_at: task.completed_at,
+            ..saved
+        };
+        db::upsert_personal_task(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    /// Marks a standalone personal task completed (or reopens it).
+    pub fn set_personal_task_completed(&self, id: String, completed: bool) -> Result<PersonalTask, CoreError> {
+        let connection = self.connection();
+        let saved = db::personal_task(&connection, &id)?;
+        let completed_at = if completed { Some(saved.completed_at.unwrap_or_else(db::now_millis)) } else { None };
+        let updated = PersonalTask { completed_at, ..saved };
+        db::upsert_personal_task(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    /// Reschedules a standalone personal task to another date (`YYYY-MM-DD`).
+    pub fn reschedule_personal_task(&self, id: String, scheduled_date: String) -> Result<PersonalTask, CoreError> {
+        validate_date(&scheduled_date)?;
+        let connection = self.connection();
+        let saved = db::personal_task(&connection, &id)?;
+        let sort_order = if saved.scheduled_date == scheduled_date {
+            saved.sort_order
+        } else {
+            db::next_personal_task_order(&connection, &scheduled_date)?
+        };
+        let updated = PersonalTask { scheduled_date, sort_order, ..saved };
+        db::upsert_personal_task(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    /// Deletes a standalone personal task and records a sync tombstone.
+    pub fn delete_personal_task(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let deleted = transaction.execute("DELETE FROM personal_task WHERE id = ?1", [&id])?;
+        if deleted == 0 {
+            return Err(CoreError::not_found(&id));
+        }
+        db::record_tombstone(&transaction, "personal_task", &id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Standalone personal tasks for Today: all open tasks with `scheduled_date <= current_date`
+    /// (automatically surfacing tasks whose scheduled date has arrived + carried-over items) plus
+    /// tasks completed today (`scheduled_date == current_date`).
+    pub fn personal_tasks_for_today(&self, current_date: String) -> Result<Vec<PersonalTask>, CoreError> {
+        validate_date(&current_date)?;
+        db::personal_tasks_for_today(&self.connection(), &current_date)
+    }
+
+    /// Standalone personal tasks scheduled on an exact calendar date (e.g., Tomorrow or any date).
+    pub fn personal_tasks_on_date(&self, date: String) -> Result<Vec<PersonalTask>, CoreError> {
+        validate_date(&date)?;
+        db::personal_tasks_on_date(&self.connection(), &date)
+    }
+
+    /// Open standalone personal tasks scheduled strictly after `after_date` (Upcoming).
+    pub fn personal_tasks_upcoming(&self, after_date: String) -> Result<Vec<PersonalTask>, CoreError> {
+        validate_date(&after_date)?;
+        db::personal_tasks_upcoming(&self.connection(), &after_date)
+    }
+
+    /// All standalone personal tasks across all dates.
+    pub fn all_personal_tasks(&self) -> Result<Vec<PersonalTask>, CoreError> {
+        db::all_personal_tasks(&self.connection())
     }
     pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
         let connection = self.connection();
@@ -2582,6 +2691,62 @@ mod tests {
         let cleared = store.clear_carried_over_today("2026-12-13".into()).unwrap();
         assert_eq!(cleared, 1);
         assert_eq!(titles(store.today_tasks("2026-12-13".into()).unwrap()), ["Added today", "Done today"]);
+    }
+
+    #[test]
+    fn personal_tasks_work_without_projects_and_surface_automatically_on_their_date() {
+        let store = store();
+        // Zero projects exist!
+        assert!(store.projects(true).unwrap().is_empty());
+
+        let yesterday = store
+            .create_personal_task("Call dentist".into(), "2026-12-12".into(), String::new(), Priority::High)
+            .unwrap();
+        let today =
+            store.create_personal_task("Gym".into(), "2026-12-13".into(), "Leg day".into(), Priority::Medium).unwrap();
+        let tomorrow = store
+            .create_personal_task("Renew passport".into(), "2026-12-14".into(), String::new(), Priority::NoPriority)
+            .unwrap();
+        let next_week = store
+            .create_personal_task("Pay rent".into(), "2026-12-20".into(), String::new(), Priority::Urgent)
+            .unwrap();
+
+        let titles = |list: Vec<PersonalTask>| list.into_iter().map(|t| t.title).collect::<Vec<_>>();
+        // On Dec 13: yesterday (carried over) + today appear in Today automatically.
+        assert_eq!(titles(store.personal_tasks_for_today("2026-12-13".into()).unwrap()), ["Call dentist", "Gym"]);
+        // On Dec 14: Tomorrow's task appears automatically in Today!
+        assert_eq!(
+            titles(store.personal_tasks_for_today("2026-12-14".into()).unwrap()),
+            ["Call dentist", "Gym", "Renew passport"]
+        );
+        // On Dec 20: Next week's task appears automatically in Today too!
+        assert_eq!(
+            titles(store.personal_tasks_for_today("2026-12-20".into()).unwrap()),
+            ["Call dentist", "Gym", "Renew passport", "Pay rent"]
+        );
+        // Tomorrow exact date query & Upcoming query
+        assert_eq!(titles(store.personal_tasks_on_date("2026-12-14".into()).unwrap()), ["Renew passport"]);
+        assert_eq!(titles(store.personal_tasks_upcoming("2026-12-13".into()).unwrap()), ["Renew passport", "Pay rent"]);
+
+        // Complete today's task & reschedule yesterday's task to tomorrow
+        let completed = store.set_personal_task_completed(today.id.clone(), true).unwrap();
+        assert!(completed.completed_at.is_some());
+        store.reschedule_personal_task(yesterday.id.clone(), "2026-12-14".into()).unwrap();
+        assert_eq!(titles(store.personal_tasks_for_today("2026-12-13".into()).unwrap()), ["Gym"]);
+        assert_eq!(
+            titles(store.personal_tasks_on_date("2026-12-14".into()).unwrap()),
+            ["Renew passport", "Call dentist"]
+        );
+
+        // Export/import round-trips personal tasks
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.all_personal_tasks().unwrap().len(), 4);
+
+        // Delete removes it cleanly
+        store.delete_personal_task(tomorrow.id).unwrap();
+        store.delete_personal_task(next_week.id).unwrap();
+        assert_eq!(store.all_personal_tasks().unwrap().len(), 2);
     }
 
     #[test]

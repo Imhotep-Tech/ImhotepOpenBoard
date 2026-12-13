@@ -31,7 +31,7 @@ then CPU and memory a minute after launch with the window open.
 
 ImhotepOpenBoard builds on [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard) while keeping its native speed, local SQLite storage, and zero-server philosophy:
 
-- **Today ("My Day")** *(Core ✅, macOS ✅)*: A global manual focus list across all projects (`⌘T`) pinned in the sidebar. Unfinished items carry over to the next morning with a subtle **"From yesterday"** badge until completed or cleared.
+- **Today & My Tasks** *(Core ✅, macOS ✅)*: Standalone personal tasks stored in their own `personal_task` table (no project required!) with **Today**, **Tomorrow**, and **Upcoming** tabs plus any-date scheduling (`⌘T`) — future tasks automatically surface in **Today** when their date arrives, and unfinished items carry over with a subtle **"From yesterday"** badge. You can also pull any project task into Today.
 - **Zero-Backend End-to-End Encrypted Sync** *(Core ✅, macOS ✅)*: Syncs asynchronously across Mac, Android, and Web through your own **private GitHub repository** (no deployed backend or unified database). All data is encrypted client-side with **PBKDF2-HMAC-SHA256 + AES-256-GCM** (credentials stored in macOS Keychain) and merged via a **3-way field-level merge engine** (`core/openboard-sync/`) that auto-merges non-overlapping edits and surfaces true conflicts in a side-by-side resolution UI.
 - **Static Offline-First Web PWA** *(Planned)*: Static React + TypeScript (Vite) PWA using IndexedDB + `openboard-sync` compiled to WASM.
 - **Native Android App** *(Planned)*: Native Kotlin + Jetpack Compose app powered by `openboard-core` via UniFFI.

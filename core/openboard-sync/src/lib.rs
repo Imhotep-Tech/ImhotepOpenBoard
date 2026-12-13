@@ -9,8 +9,8 @@ pub use crypto::{
 pub use merge::{apply_resolutions, merge_snapshots};
 pub use types::{
     ConflictChoice, ConflictEntityKind, ConflictKind, ConflictResolution, MergeResult, SNAPSHOT_FORMAT,
-    SNAPSHOT_VERSION, SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPin, SyncProject, SyncSnapshot,
-    SyncTask, SyncTaskChange, tombstone_key,
+    SNAPSHOT_VERSION, SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject,
+    SyncSnapshot, SyncTask, SyncTaskChange, tombstone_key,
 };
 
 #[derive(Debug, thiserror::Error)]

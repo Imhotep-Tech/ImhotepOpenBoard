@@ -96,8 +96,10 @@ final class AppModel {
     private(set) var modules: [Module] = []
     /// Tasks of the selected project, or of every active project on Home/Today.
     private(set) var tasks: [TaskItem] = []
-    /// Today ("My Day") tasks across all active projects.
+    /// Today ("My Day") project tasks across all active projects.
     private(set) var todayTasks: [TaskItem] = []
+    /// Standalone personal tasks ("My Tasks"), independent of any project.
+    private(set) var personalTasks: [PersonalTask] = []
     private var tasksByLane: [String: [TaskItem]] = [:]
     @ObservationIgnored private(set) var taskRevision: UInt64 = 0
     /// Bumped by every reload. Lookups for a project that isn't open read the store directly, which
@@ -315,7 +317,10 @@ final class AppModel {
     }
 
     var openTodayCount: Int {
-        todayTasks.filter { $0.status != .done }.count
+        let today = Day.today
+        let projectCount = todayTasks.filter { $0.status != .done }.count
+        let personalCount = personalTasks.filter { $0.completedAt == nil && $0.scheduledDate <= today }.count
+        return projectCount + personalCount
     }
 
     /// Opens Settings on the Sync pane.
@@ -466,6 +471,7 @@ final class AppModel {
             tasks = projects.flatMap { project in attempt { try store.tasks(projectId: project.id) } ?? [] }
         }
         todayTasks = attempt { try store.todayTasks(currentDate: Day.today) } ?? []
+        personalTasks = attempt { try store.allPersonalTasks() } ?? []
         labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
         if let moduleFilter, !modules.contains(where: { $0.id == moduleFilter }) { self.moduleFilter = nil }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)

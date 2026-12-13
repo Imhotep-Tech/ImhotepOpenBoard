@@ -23,6 +23,8 @@ pub struct SyncSnapshot {
     #[serde(default)]
     pub tasks: Vec<SyncTask>,
     #[serde(default)]
+    pub personal_tasks: Vec<SyncPersonalTask>,
+    #[serde(default)]
     pub pins: Vec<SyncPin>,
     #[serde(default)]
     pub history: Vec<SyncTaskChange>,
@@ -43,6 +45,7 @@ impl SyncSnapshot {
             cycles: Vec::new(),
             modules: Vec::new(),
             tasks: Vec::new(),
+            personal_tasks: Vec::new(),
             pins: Vec::new(),
             history: Vec::new(),
             tombstones: BTreeMap::new(),
@@ -61,6 +64,7 @@ impl SyncSnapshot {
             task.label_ids.dedup();
         }
         self.tasks.sort_by(|a, b| a.id.cmp(&b.id));
+        self.personal_tasks.sort_by(|a, b| a.id.cmp(&b.id));
         self.pins.sort_by(|a, b| a.id.cmp(&b.id));
         self.history.sort_by(|a, b| {
             a.at.cmp(&b.at)
@@ -187,6 +191,26 @@ fn default_task_kind() -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncPersonalTask {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Calendar date (`YYYY-MM-DD`) the task is scheduled for (Today, Tomorrow, or any future/past date).
+    pub scheduled_date: String,
+    #[serde(default = "default_priority")]
+    pub priority: String,
+    pub sort_order: i64,
+    pub created_at: i64,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+}
+
+fn default_priority() -> String {
+    "none".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncPin {
     pub id: String,
     pub project_id: String,
@@ -215,6 +239,7 @@ pub enum ConflictEntityKind {
     Cycle,
     Module,
     Task,
+    PersonalTask,
     Pin,
 }
 
@@ -227,6 +252,7 @@ impl ConflictEntityKind {
             Self::Cycle => "cycle",
             Self::Module => "module",
             Self::Task => "task",
+            Self::PersonalTask => "personal_task",
             Self::Pin => "pin",
         }
     }

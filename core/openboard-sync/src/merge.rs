@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::SyncError;
 use crate::types::{
     ConflictChoice, ConflictEntityKind, ConflictKind, ConflictResolution, MergeResult, SNAPSHOT_FORMAT,
-    SNAPSHOT_VERSION, SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPin, SyncProject, SyncSnapshot,
-    SyncTask, SyncTaskChange, tombstone_key,
+    SNAPSHOT_VERSION, SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject,
+    SyncSnapshot, SyncTask, SyncTaskChange, tombstone_key,
 };
 
 /// Performs a 3-way field-level merge of `local` and `remote` against an optional `base` snapshot.
@@ -96,6 +96,19 @@ pub fn merge_snapshots(base: Option<&SyncSnapshot>, local: &SyncSnapshot, remote
         &mut conflicts,
     );
 
+    let personal_tasks = merge_collection(
+        ConflictEntityKind::PersonalTask,
+        base.map(|s| s.personal_tasks.as_slice()),
+        &local.personal_tasks,
+        &remote.personal_tasks,
+        |t| &t.id,
+        |t| t.title.clone(),
+        merge_personal_task,
+        &mut tombstones,
+        exported_at,
+        &mut conflicts,
+    );
+
     let pins = merge_collection(
         ConflictEntityKind::Pin,
         base.map(|s| s.pins.as_slice()),
@@ -121,6 +134,7 @@ pub fn merge_snapshots(base: Option<&SyncSnapshot>, local: &SyncSnapshot, remote
         cycles,
         modules,
         tasks,
+        personal_tasks,
         pins,
         history,
         tombstones,
@@ -728,6 +742,77 @@ fn merge_task(
     }
 }
 
+fn merge_personal_task(
+    base: Option<&SyncPersonalTask>,
+    local: &SyncPersonalTask,
+    remote: &SyncPersonalTask,
+    conflicts: &mut Vec<SyncConflict>,
+) -> SyncPersonalTask {
+    let id = &local.id;
+    let label = &local.title;
+    let k = ConflictEntityKind::PersonalTask;
+    SyncPersonalTask {
+        id: local.id.clone(),
+        title: merge_field(
+            k,
+            id,
+            label,
+            "title",
+            base.map(|b| &b.title),
+            &local.title,
+            &remote.title,
+            fmt_str,
+            conflicts,
+        ),
+        notes: merge_field(
+            k,
+            id,
+            label,
+            "notes",
+            base.map(|b| &b.notes),
+            &local.notes,
+            &remote.notes,
+            fmt_str,
+            conflicts,
+        ),
+        scheduled_date: merge_field(
+            k,
+            id,
+            label,
+            "scheduled_date",
+            base.map(|b| &b.scheduled_date),
+            &local.scheduled_date,
+            &remote.scheduled_date,
+            fmt_str,
+            conflicts,
+        ),
+        priority: merge_field(
+            k,
+            id,
+            label,
+            "priority",
+            base.map(|b| &b.priority),
+            &local.priority,
+            &remote.priority,
+            fmt_str,
+            conflicts,
+        ),
+        sort_order: merge_order(base.map(|b| b.sort_order), local.sort_order, remote.sort_order),
+        created_at: local.created_at.min(remote.created_at),
+        completed_at: merge_field(
+            k,
+            id,
+            label,
+            "completed_at",
+            base.map(|b| &b.completed_at),
+            &local.completed_at,
+            &remote.completed_at,
+            fmt_opt_i64,
+            conflicts,
+        ),
+    }
+}
+
 fn merge_pin(base: Option<&SyncPin>, local: &SyncPin, remote: &SyncPin) -> SyncPin {
     SyncPin {
         id: local.id.clone(),
@@ -875,6 +960,15 @@ fn apply_delete_vs_edit(
             out.tasks.retain(|e| &e.id != id);
             if let Some(item) = source.tasks.iter().find(|e| &e.id == id) {
                 out.tasks.push(item.clone());
+                out.tombstones.remove(&t_key);
+            } else {
+                out.tombstones.insert(t_key, now);
+            }
+        }
+        ConflictEntityKind::PersonalTask => {
+            out.personal_tasks.retain(|e| &e.id != id);
+            if let Some(item) = source.personal_tasks.iter().find(|e| &e.id == id) {
+                out.personal_tasks.push(item.clone());
                 out.tombstones.remove(&t_key);
             } else {
                 out.tombstones.insert(t_key, now);
@@ -1098,6 +1192,39 @@ fn apply_field_conflict(
                     _ => {
                         return Err(SyncError::InvalidResolution(format!(
                             "custom value not supported for task.{field}"
+                        )));
+                    }
+                },
+            }
+        }
+        ConflictEntityKind::PersonalTask => {
+            let Some(target) = out.personal_tasks.iter_mut().find(|e| &e.id == id) else { return Ok(()) };
+            match choice {
+                ConflictChoice::UseLocal | ConflictChoice::UseRemote => {
+                    let src = if matches!(choice, ConflictChoice::UseLocal) {
+                        local.personal_tasks.iter().find(|e| &e.id == id)
+                    } else {
+                        remote.personal_tasks.iter().find(|e| &e.id == id)
+                    };
+                    if let Some(s) = src {
+                        match field {
+                            "title" => target.title = s.title.clone(),
+                            "notes" => target.notes = s.notes.clone(),
+                            "scheduled_date" => target.scheduled_date = s.scheduled_date.clone(),
+                            "priority" => target.priority = s.priority.clone(),
+                            "completed_at" => target.completed_at = s.completed_at,
+                            _ => {}
+                        }
+                    }
+                }
+                ConflictChoice::UseCustom(custom) => match field {
+                    "title" => target.title = custom.clone(),
+                    "notes" => target.notes = custom.clone(),
+                    "scheduled_date" => target.scheduled_date = custom.clone(),
+                    "priority" => target.priority = custom.clone(),
+                    _ => {
+                        return Err(SyncError::InvalidResolution(format!(
+                            "custom value not supported for personal_task.{field}"
                         )));
                     }
                 },
