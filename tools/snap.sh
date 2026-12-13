@@ -3,13 +3,14 @@
 # dark PNG of every page to /tmp/OpenBoard-shots, then quits.
 set -euo pipefail
 name=OpenBoard
+app_name=ImhotepOpenBoard
 store_dir=/tmp/$name-snap
 shots=/tmp/$name-shots
 
 rm -rf "$store_dir" "$shots"
 # A crashed run leaves saved window state, and the next launch then blocks on a "reopen windows?" alert.
-rm -rf "$HOME/Library/Saved Application State/com.igorsyrbu.openboard.savedState"
+rm -rf "$HOME/Library/Saved Application State/com.imhoteptech.openboard.savedState"
 
 APP_STORE="$store_dir/store.sqlite" APP_SEED=1 APP_SNAPSHOT="$shots" \
   APP_CONNECTOR_SAMPLES="${0:A:h:h}/samples/connector" \
-  "$HOME/Applications/$name.app/Contents/MacOS/$name"
+  "$HOME/Applications/$app_name.app/Contents/MacOS/$name"

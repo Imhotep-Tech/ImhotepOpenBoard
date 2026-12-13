@@ -7,7 +7,7 @@ struct OpenBoardApp: App {
     @ViewState private var launch = Launch.start()
 
     var body: some Scene {
-        Window("OpenBoard", id: "main") {
+        Window("ImhotepOpenBoard", id: "main") {
             Group {
                 switch launch {
                 case .ready(let model):

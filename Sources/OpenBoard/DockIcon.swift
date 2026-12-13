@@ -20,6 +20,18 @@ enum DockIcon {
     }
 
     private static func refresh() {
+        // Default to the ImhotepOpenBoard Black & Yellow repo logo unless the user explicitly picks
+        // a different style in Settings › Icon.
+        let domain = Bundle.main.bundleIdentifier ?? "com.imhoteptech.openboard"
+        let hasCustomIcon = defaults.persistentDomain(forName: domain)?[SettingKey.appIcon] != nil
+        if !hasCustomIcon,
+           let url = Bundle.main.url(forResource: "ImhotepOpenBoardLogo", withExtension: "png"),
+           let image = NSImage(contentsOf: url)
+        {
+            shown = nil
+            NSApp.applicationIconImage = image
+            return
+        }
         apply(defaults.choice(SettingKey.appIcon, default: AppIconStyle.standard),
               look: defaults.choice(SettingKey.appIconLook, default: AppIconLook.light))
     }

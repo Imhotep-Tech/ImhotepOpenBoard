@@ -13,7 +13,8 @@ here=${0:A:h}
 cd "$here"
 
 name=OpenBoard
-version=${VERSION:-0.1.0}
+app_name=ImhotepOpenBoard
+version=${VERSION:-1.0.0}
 config=release
 [[ " $* " == *" --debug "* ]] && config=debug
 scratch="$HOME/Library/Developer/$name/build"
@@ -94,22 +95,57 @@ rm -f "$build_log"
 stale=$(find Sources -name '*.swift' -newer "$bin" | head -1)
 [[ -z "$stale" ]] || { echo "build failed: binary is older than $stale"; exit 1; }
 
-# The icon style and look chosen in Settings › Icon, unless APP_ICON and APP_ICON_LOOK name them.
-icon_style=${APP_ICON:-$(defaults read com.igorsyrbu.openboard appIcon 2>/dev/null || echo columns)}
-icon_look=${APP_ICON_LOOK:-$(defaults read com.igorsyrbu.openboard appIconLook 2>/dev/null || echo light)}
-icon_tool="$scratch/make_icon"
-if [[ ! -x "$icon_tool" || tools/make_icon.swift -nt "$icon_tool" || Sources/$name/AppIconArt.swift -nt "$icon_tool" ]]; then
-  swiftc -parse-as-library -O tools/make_icon.swift Sources/$name/AppIconArt.swift -o "$icon_tool"
-fi
-icon="$scratch/AppIcon-$icon_style-$icon_look.icns"
-if [[ ! -f "$icon" || "$icon_tool" -nt "$icon" ]]; then
-  iconset="$scratch/AppIcon.iconset"
-  rm -rf "$iconset"
-  "$icon_tool" "$icon_style" "$iconset" "$icon_look"
-  iconutil -c icns "$iconset" -o "$icon"
+# App icon: default to the ImhotepOpenBoard Black & Yellow repo logo (`assets/imhotep-openboard-logo.png`),
+# unless APP_ICON explicitly selects one of the drawn styles.
+icon_style=${APP_ICON:-imhotep}
+icon_look=${APP_ICON_LOOK:-dark}
+logo_src="$here/assets/imhotep-openboard-logo.png"
+if [[ -z "${APP_ICON:-}" && -f "$logo_src" ]]; then
+  icon="$scratch/AppIcon-imhotep.icns"
+  if [[ ! -f "$icon" || "$logo_src" -nt "$icon" ]]; then
+    iconset="$scratch/AppIcon-imhotep.iconset"
+    rm -rf "$iconset"
+    mkdir -p "$iconset"
+    # Pad the 512px squircle onto the macOS 824-in-1024 icon grid (80.5%) so macOS 26 doesn't box it.
+    padded="$scratch/AppIcon-imhotep-1024.png"
+    swift - "$logo_src" "$padded" <<'SWIFT'
+import AppKit
+import Foundation
+let src = CommandLine.arguments[1], dst = CommandLine.arguments[2]
+guard let img = NSImage(contentsOfFile: src),
+      let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+else { fatalError("Failed to render app icon") }
+ctx.interpolationQuality = .high
+ctx.draw(cg, in: CGRect(x: 100, y: 100, width: 824, height: 824))
+guard let out = ctx.makeImage(),
+      let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:])
+else { fatalError("Failed to encode PNG") }
+try png.write(to: URL(fileURLWithPath: dst))
+SWIFT
+    for size in 16 32 128 256 512; do
+      sips -z $size $size "$padded" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+      sips -z $((size * 2)) $((size * 2)) "$padded" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$icon"
+  fi
+else
+  icon_tool="$scratch/make_icon"
+  if [[ ! -x "$icon_tool" || tools/make_icon.swift -nt "$icon_tool" || Sources/$name/AppIconArt.swift -nt "$icon_tool" ]]; then
+    swiftc -parse-as-library -O tools/make_icon.swift Sources/$name/AppIconArt.swift -o "$icon_tool"
+  fi
+  icon="$scratch/AppIcon-$icon_style-$icon_look.icns"
+  if [[ ! -f "$icon" || "$icon_tool" -nt "$icon" ]]; then
+    iconset="$scratch/AppIcon.iconset"
+    rm -rf "$iconset"
+    "$icon_tool" "$icon_style" "$iconset" "$icon_look"
+    iconutil -c icns "$iconset" -o "$icon"
+  fi
 fi
 
-app="$HOME/Applications/$name.app"
+app="$HOME/Applications/$app_name.app"
 mkdir -p "$HOME/Applications"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -117,6 +153,7 @@ cp "$bin" "$app/Contents/MacOS/$name"
 # Symbols are only for debugging; nothing looks them up at run time. Dropping them halves the app.
 [[ $config == release ]] && /usr/bin/strip "$app/Contents/MacOS/$name"
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
+[[ -f "$logo_src" ]] && cp "$logo_src" "$app/Contents/Resources/ImhotepOpenBoardLogo.png"
 # The command agents use (`openboard help`): a link to the app's own executable, which runs the
 # command when started under that name (Entry.swift), so the core ships once. Helpers/, not MacOS/:
 # the disk ignores case, and MacOS/openboard would overwrite MacOS/OpenBoard.
@@ -138,14 +175,14 @@ if [[ " $* " == *" --dmg "* ]]; then
   stage=$(mktemp -d)
   cp -R "$app" "$stage/"
   ln -s /Applications "$stage/Applications"
-  dmg="dist/$name-$version.dmg"
-  hdiutil create -quiet -volname "$name" -srcfolder "$stage" -ov -format UDZO "$dmg"
+  dmg="dist/$app_name-$version.dmg"
+  hdiutil create -quiet -volname "$app_name" -srcfolder "$stage" -ov -format UDZO "$dmg"
   rm -rf "$stage"
   echo "wrote $dmg ($(du -h "$dmg" | cut -f1))"
 fi
 
 if [[ " $* " == *" --open "* ]]; then
-  osascript -e "quit app \"$name\"" 2>/dev/null || true
+  osascript -e "quit app \"$app_name\"" 2>/dev/null || true
   sleep 0.5
   open "$app"
 fi

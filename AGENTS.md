@@ -240,6 +240,7 @@ This repository (`Imhotep-Tech/ImhotepOpenBoard`) is a fork of `igorsyrbu/openbo
 - Today ("My Day"): `task.today_date` (`YYYY-MM-DD`, Migration #21 in `core/src/db.rs`, Export v14 in `core/src/transfer.rs`), with `set_task_today`, `today_tasks`, and `clear_carried_over_today` on `ProjectStore`. Unfinished items carry over with a "From yesterday" badge until completed or cleared.
 - `Sources/OpenBoard/TodayView.swift`: macOS global Today ("My Day") view (`⌘T`) pinned in the sidebar next to Home, with carryover controls, quick task picker popover, completed-today section, and `TaskPanel` inspector support.
 - `Sources/OpenBoard/Sync/`: macOS encrypted GitHub sync (`GitHubSyncClient.swift`, `SyncKeychain.swift`, `SyncController.swift`, `SyncSettingsView.swift` + `SyncBarIndicator`, and `ConflictResolutionSheet.swift` registered as `AppModel.Presentation.syncConflicts`).
+- **ImhotepOpenBoard v1.0.0 App Branding**: `build.sh` builds and installs `~/Applications/ImhotepOpenBoard.app` (`CFBundleIdentifier = com.imhoteptech.openboard`, default `VERSION=1.0.0`, executable stays `OpenBoard` to keep SwiftPM upstream-compatible), bakes `assets/imhotep-openboard-logo.png` (Black & Yellow Imhotep Tech logo) into `AppIcon.icns` on the 824-in-1024 grid, and bundles `ImhotepOpenBoardLogo.png` for `DockIcon.swift` by default.
 - Run workspace Rust checks with `cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 
 ### Keeping upstream merges clean

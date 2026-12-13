@@ -166,9 +166,9 @@ cd ImhotepOpenBoard
 ./build.sh --open
 ```
 
-This builds the Rust core, generates the Swift bindings, builds the app, installs it to
-`~/Applications/OpenBoard.app`, and links the agent command to `~/.local/bin/openboard`.
-`./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
+This builds the Rust core, generates the Swift bindings, builds **ImhotepOpenBoard v1.0.0**, installs it to
+`~/Applications/ImhotepOpenBoard.app` (with the Black & Yellow Imhotep Tech app icon), and links the agent command to `~/.local/bin/openboard`.
+`./build.sh --dmg` also writes `dist/ImhotepOpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
 
 On Windows, install Rust, the .NET 8 SDK, and Visual Studio 2022 Build Tools with the
@@ -198,7 +198,7 @@ cargo test --workspace
 
 # Run the macOS app against a safe throwaway /tmp database with sample data
 rm -f /tmp/openboard-dev.sqlite*
-APP_STORE=/tmp/openboard-dev.sqlite APP_SEED=1 ~/Applications/OpenBoard.app/Contents/MacOS/OpenBoard
+APP_STORE=/tmp/openboard-dev.sqlite APP_SEED=1 ~/Applications/ImhotepOpenBoard.app/Contents/MacOS/OpenBoard
 ```
 
 ## Staying up to date with upstream

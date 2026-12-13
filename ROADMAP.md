@@ -29,6 +29,7 @@
 - [x] Quick **Add to Today / Remove from Today** action on task cards, context menu, inspector panel, and create/edit sheet (`⇧⌘Y`).
 - [x] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now (`⇧⌘S`), and automatic background sync (launch, focus/activation, debounced ~8s after edits), plus compact sidebar status/conflict indicator.
 - [x] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Base / Custom resolution.
+- [x] **ImhotepOpenBoard v1.0.0 macOS Branding**: App bundle renamed to `ImhotepOpenBoard.app` (`com.imhoteptech.openboard`, version `1.0.0`) with the Black & Yellow Imhotep Tech logo (`assets/imhotep-openboard-logo.png`) baked into `AppIcon.icns` and shown in the Dock by default.
 
 ### Phase 3: Static Offline-First Web PWA (`web/`) — 🔄 Next
 - [ ] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync`).
