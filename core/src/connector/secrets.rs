@@ -16,14 +16,18 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 
 use crate::error::CoreError;
 
+#[cfg(not(target_os = "android"))]
 const SERVICE: &str = "OpenBoard connectors";
+#[cfg(not(target_os = "android"))]
 const ACCOUNT: &str = "secrets";
 
 /// Where the shared item lives: the system's password store, or a stand-in in tests.
+#[cfg(not(target_os = "android"))]
 pub trait Vault: Send + Sync {
     /// The shared item's contents, or `None` when there is none yet.
     fn read(&self) -> keyring::Result<Option<Vec<u8>>>;
@@ -36,8 +40,10 @@ pub trait Vault: Send + Sync {
 }
 
 /// The system's password store, through `keyring`.
+#[cfg(not(target_os = "android"))]
 struct SystemVault;
 
+#[cfg(not(target_os = "android"))]
 impl Vault for SystemVault {
     fn read(&self) -> keyring::Result<Option<Vec<u8>>> {
         match keyring::Entry::new(SERVICE, ACCOUNT)?.get_secret() {
@@ -74,6 +80,7 @@ impl Vault for SystemVault {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn legacy_entry(connector: &str, account: &str) -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(&format!("OpenBoard connector {connector}"), account)
 }
@@ -81,6 +88,7 @@ fn legacy_entry(connector: &str, account: &str) -> keyring::Result<keyring::Entr
 #[derive(Clone)]
 pub enum Secrets {
     /// The shared item in `vault`; `fallback` is the file used on Linux without Secret Service.
+    #[cfg(not(target_os = "android"))]
     System {
         vault: Arc<dyn Vault>,
         fallback: PathBuf,
@@ -91,6 +99,7 @@ pub enum Secrets {
 impl std::fmt::Debug for Secrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(not(target_os = "android"))]
             Secrets::System { fallback, .. } => f.debug_struct("System").field("fallback", fallback).finish(),
             Secrets::File(path) => f.debug_tuple("File").field(path).finish(),
         }
@@ -101,6 +110,11 @@ impl Secrets {
     /// The store for connectors kept in `root`; the file, when used, is `root/secrets.json`.
     pub fn for_root(root: &Path) -> Secrets {
         let file = root.join("secrets.json");
+        #[cfg(target_os = "android")]
+        {
+            Secrets::File(file)
+        }
+        #[cfg(not(target_os = "android"))]
         match std::env::var("OPENBOARD_SECRETS").as_deref() {
             Ok("file") => Secrets::File(file),
             _ => Secrets::System { vault: Arc::new(SystemVault), fallback: file },
@@ -126,30 +140,33 @@ impl Secrets {
             .iter()
             .filter_map(|account| stored.remove(&key(connector, account)).map(|value| (account.clone(), value)))
             .collect();
-        let Secrets::System { vault, .. } = self else { return Ok(found) };
-        // Saved by an older version, one item per secret: move them into the shared item.
-        let mut moved = BTreeMap::new();
-        for account in accounts.iter().filter(|account| !found.contains_key(*account)) {
-            match vault.legacy_get(connector, account) {
-                Ok(Some(value)) => {
-                    moved.insert(account.clone(), value);
+        #[cfg(not(target_os = "android"))]
+        {
+            let Secrets::System { vault, .. } = self else { return Ok(found) };
+            // Saved by an older version, one item per secret: move them into the shared item.
+            let mut moved = BTreeMap::new();
+            for account in accounts.iter().filter(|account| !found.contains_key(*account)) {
+                match vault.legacy_get(connector, account) {
+                    Ok(Some(value)) => {
+                        moved.insert(account.clone(), value);
+                    }
+                    Ok(None) => {}
+                    Err(error) if no_password_store(&error) => {}
+                    Err(error) => return Err(failed(error)),
                 }
-                Ok(None) => {}
-                Err(error) if no_password_store(&error) => {}
-                Err(error) => return Err(failed(error)),
             }
-        }
-        if !moved.is_empty() {
-            self.update(|secrets| {
-                for (account, value) in &moved {
-                    secrets.entry(key(connector, account)).or_insert_with(|| value.clone());
+            if !moved.is_empty() {
+                self.update(|secrets| {
+                    for (account, value) in &moved {
+                        secrets.entry(key(connector, account)).or_insert_with(|| value.clone());
+                    }
+                })?;
+                for account in moved.keys() {
+                    // Left behind if it can't go; the shared item is read first from now on.
+                    let _ = vault.legacy_delete(connector, account);
                 }
-            })?;
-            for account in moved.keys() {
-                // Left behind if it can't go; the shared item is read first from now on.
-                let _ = vault.legacy_delete(connector, account);
+                found.extend(moved);
             }
-            found.extend(moved);
         }
         Ok(found)
     }
@@ -174,10 +191,14 @@ impl Secrets {
     /// The fallback file, when the system's password store was missing and it holds secrets of
     /// `connector`. `None` when they are all in the system's store, or the file was asked for.
     pub fn fallback_holding(&self, connector: &str) -> Option<PathBuf> {
-        let Secrets::System { fallback, .. } = self else { return None };
-        let prefix = format!("{connector}/");
-        let secrets = file_read(fallback).ok()?;
-        secrets.keys().any(|key| key.starts_with(&prefix)).then(|| fallback.clone())
+        #[cfg(not(target_os = "android"))]
+        if let Secrets::System { fallback, .. } = self {
+            let prefix = format!("{connector}/");
+            let secrets = file_read(fallback).ok()?;
+            return secrets.keys().any(|key| key.starts_with(&prefix)).then(|| fallback.clone());
+        }
+        let _ = connector;
+        None
     }
 
     /// Reads every secret, changes them with `change`, and writes them back, holding the lock
@@ -187,7 +208,10 @@ impl Secrets {
         let mut secrets = self.read_all()?;
         let before = secrets.clone();
         change(&mut secrets);
+        #[cfg(not(target_os = "android"))]
         let leftover = matches!(self, Secrets::System { fallback, .. } if fallback.exists());
+        #[cfg(target_os = "android")]
+        let leftover = false;
         if secrets != before || leftover { self.write_all(&secrets) } else { Ok(()) }
     }
 
@@ -195,6 +219,7 @@ impl Secrets {
     fn read_all(&self) -> Result<BTreeMap<String, String>, CoreError> {
         match self {
             Secrets::File(path) => file_read(path),
+            #[cfg(not(target_os = "android"))]
             Secrets::System { vault, fallback } => {
                 let mut secrets = match vault.read() {
                     Ok(Some(contents)) => serde_json::from_slice(&contents).map_err(|_| CoreError::Storage {
@@ -218,6 +243,7 @@ impl Secrets {
     fn write_all(&self, secrets: &BTreeMap<String, String>) -> Result<(), CoreError> {
         match self {
             Secrets::File(path) => file_write(path, secrets),
+            #[cfg(not(target_os = "android"))]
             Secrets::System { vault, fallback } => {
                 let written = if secrets.is_empty() {
                     vault.clear()
@@ -244,21 +270,26 @@ impl Secrets {
     }
 
     fn forget_legacy(&self, connector: &str, accounts: &[String]) -> Result<(), CoreError> {
-        let Secrets::System { vault, .. } = self else { return Ok(()) };
-        for account in accounts {
-            match vault.legacy_delete(connector, account) {
-                Ok(()) => {}
-                Err(error) if no_password_store(&error) => {}
-                Err(error) => return Err(failed(error)),
+        #[cfg(not(target_os = "android"))]
+        if let Secrets::System { vault, .. } = self {
+            for account in accounts {
+                match vault.legacy_delete(connector, account) {
+                    Ok(()) => {}
+                    Err(error) if no_password_store(&error) => {}
+                    Err(error) => return Err(failed(error)),
+                }
             }
         }
+        let _ = (connector, accounts);
         Ok(())
     }
 
     /// Taken for each change; let go when the file closes, so a crash can't leave it held.
     fn lock(&self) -> Result<std::fs::File, CoreError> {
         let path = match self {
-            Secrets::File(path) | Secrets::System { fallback: path, .. } => path.with_file_name(".secrets.lock"),
+            Secrets::File(path) => path.with_file_name(".secrets.lock"),
+            #[cfg(not(target_os = "android"))]
+            Secrets::System { fallback: path, .. } => path.with_file_name(".secrets.lock"),
         };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -272,12 +303,14 @@ impl Secrets {
 /// Whether the system's password store failed because there is none: no D-Bus session, or no
 /// Secret Service on it. Only Linux has a fallback; a Keychain or Credential Manager failure is
 /// always an error, and so is a locked keyring or a dismissed prompt (`NoStorageAccess`).
+#[cfg(not(target_os = "android"))]
 fn no_password_store(error: &keyring::Error) -> bool {
     cfg!(target_os = "linux")
         && matches!(error, keyring::Error::PlatformFailure(inner) if names_no_service(&format!("{inner:?}")))
 }
 
 /// The D-Bus errors that say there is no session bus or no Secret Service on it.
+#[cfg(not(target_os = "android"))]
 fn names_no_service(text: &str) -> bool {
     const MISSING: [&str; 6] = [
         "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -290,6 +323,7 @@ fn names_no_service(text: &str) -> bool {
     text.contains("Unavailable") || MISSING.iter().any(|name| text.contains(name))
 }
 
+#[cfg(not(target_os = "android"))]
 fn failed(error: keyring::Error) -> CoreError {
     CoreError::Storage { message: format!("The system's password store refused: {error}") }
 }
