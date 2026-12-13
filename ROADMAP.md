@@ -34,12 +34,12 @@
 ### Phase 3: Static Offline-First Web PWA (`web/`) — 🔄 Next
 - [ ] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync`).
 - [ ] Static React + TypeScript (Vite) PWA with Service Worker + IndexedDB local storage and direct GitHub API sync (deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
-- [ ] Core v1 views: Today, Projects (Kanban Board + List), Task editor with Markdown notes, Search (`⌘K`), Labels & Modules filters, Sync settings, and Conflict Resolution UI.
+- [ ] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes, Search (`⌘K`), Labels & Modules filters, Sync settings, and Conflict Resolution UI.
 
 ### Phase 4: Native Android App (`android/`) — 📋 Planned
 - [ ] Native Kotlin + Jetpack Compose + Material 3 app backed by `openboard-core` via UniFFI Kotlin bindings (`cargo-ndk`).
 - [ ] Offline SQLite storage, Android Keystore for GitHub PAT & passphrase, WorkManager background sync.
-- [ ] Core v1 screens: Today, Projects (List + Board), Task detail + Markdown notes, Search, Settings/Sync, and Conflict Resolution screen.
+- [ ] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (List + Board), Task detail + Markdown notes, Search, Settings/Sync, and Conflict Resolution screen.
 
 ---
 

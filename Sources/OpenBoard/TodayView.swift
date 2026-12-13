@@ -104,8 +104,8 @@ struct TodayView: View {
                     upcomingContent
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 960, alignment: .leading)
+            .padding(32)
+            .frame(maxWidth: 1080, alignment: .leading)
         }
         .onChange(of: scope) { _, next in
             switch next {
@@ -161,25 +161,28 @@ struct TodayView: View {
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(TodayScope.allCases) { tab in
                     Button {
                         withAnimation(.snappy(duration: 0.18)) { scope = tab }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 7) {
                             Image(systemName: tab.symbol)
-                                .font(.caption.weight(.semibold))
+                                .font(.callout.weight(.semibold))
                             Text(tab.title)
+                                .font(.callout.weight(.medium))
                             let count = badgeCount(for: tab)
                             if count > 0 {
                                 Text("\(count)")
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
                     }
                     .glassButton(prominent: scope == tab)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                 }
             }
         }
@@ -208,24 +211,24 @@ struct TodayView: View {
     // MARK: Inline Quick-Add Bar (No Project Needed)
 
     private var quickAddBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "plus.circle.fill")
-                .font(.title3)
+                .font(.title2)
                 .foregroundStyle(Color.accentColor)
 
             TextField("Add a task for \(Day.label(for: Day.string(from: newDate)))…", text: $newTitle)
                 .textFieldStyle(.plain)
-                .font(.body)
+                .font(.system(size: 15))
                 .onSubmit { submitQuickAdd() }
 
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 dateQuickButton("Today", offset: 0)
                 dateQuickButton("Tomorrow", offset: 1)
                 dateQuickButton("+1 wk", offset: 7)
                 DatePicker("", selection: $newDate, displayedComponents: .date)
                     .labelsHidden()
                     .datePickerStyle(.compact)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .help("Pick any date")
             }
 
@@ -241,17 +244,17 @@ struct TodayView: View {
                 PriorityIcon(priority: newPriority)
             }
             .glassMenu(circle: true)
-            .controlSize(.small)
+            .controlSize(.regular)
             .help("Priority: \(newPriority.title)")
 
             Button("Add") { submitQuickAdd() }
                 .glassButton(prominent: true)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func dateQuickButton(_ label: String, offset: Int) -> some View {
@@ -261,7 +264,7 @@ struct TodayView: View {
             newDate = Calendar.current.date(byAdding: .day, value: offset, to: .now) ?? .now
         }
         .glassButton(prominent: active)
-        .controlSize(.mini)
+        .controlSize(.small)
     }
 
     private func submitQuickAdd() {
@@ -466,31 +469,31 @@ private struct PersonalTaskRow: View {
     private var isDone: Bool { task.completedAt != nil }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Button {
                 model.togglePersonalTaskCompleted(task)
             } label: {
                 Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
+                    .font(.title2)
                     .foregroundStyle(isDone ? .green : .secondary)
             }
             .buttonStyle(.plain)
             .help(isDone ? "Mark incomplete" : "Complete task")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text(task.title)
-                        .font(.body.weight(.medium))
+                        .font(.system(size: 15, weight: .medium))
                         .strikethrough(isDone)
                         .foregroundStyle(isDone ? .secondary : .primary)
                         .lineLimit(2)
 
                     if showCarriedOverBadge && !isDone {
                         Text(task.scheduledDate == Day.string(daysFromToday: -1) ? "From yesterday" : "From \(Day.label(for: task.scheduledDate))")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
                             .background(.orange.opacity(0.14), in: Capsule())
                     }
                 }
@@ -503,11 +506,11 @@ private struct PersonalTaskRow: View {
                                 Text(task.priority.title)
                                     .foregroundStyle(.secondary)
                             }
-                            .font(.caption)
+                            .font(.callout)
                         }
                         if !task.notes.isEmpty {
                             Text(task.notes)
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -517,13 +520,13 @@ private struct PersonalTaskRow: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if showCarriedOverBadge && !isDone {
                     Button("Today") {
                         model.reschedulePersonalTask(task, to: Day.today)
                     }
                     .glassButton()
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .help("Move to Today")
                 }
 
@@ -559,15 +562,15 @@ private struct PersonalTaskRow: View {
                     Image(systemName: "ellipsis")
                 }
                 .glassMenu(circle: true)
-                .controlSize(.mini)
+                .controlSize(.small)
             }
             .opacity(isHovered || showCarriedOverBadge ? 1 : 0.45)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture(count: 2) { onEdit() }
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { isHovered = $0 }
     }
 }
@@ -671,31 +674,31 @@ private struct TodayTaskRow: View {
     private var isDone: Bool { task.status == .done }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Button {
                 model.setStatus(isDone ? .todo : .done, of: task)
             } label: {
                 Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
+                    .font(.title2)
                     .foregroundStyle(isDone ? .green : .secondary)
             }
             .buttonStyle(.plain)
             .help(isDone ? "Move back to To Do" : "Mark done")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text(task.title)
-                        .font(.body.weight(.medium))
+                        .font(.system(size: 15, weight: .medium))
                         .strikethrough(isDone)
                         .foregroundStyle(isDone ? .secondary : .primary)
                         .lineLimit(2)
 
                     if isCarriedOver && !isDone {
                         Text("From yesterday")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
                             .background(.orange.opacity(0.14), in: Capsule())
                     }
                 }
@@ -703,12 +706,12 @@ private struct TodayTaskRow: View {
                 HStack(spacing: 10) {
                     if let project {
                         HStack(spacing: 4) {
-                            ProjectTile(icon: project.icon, size: 13)
+                            ProjectTile(icon: project.icon, size: 14)
                             Text(project.name)
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                             Text("\(project.key)-\(task.number)")
-                                .font(.caption2.monospaced())
+                                .font(.caption.monospaced())
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -719,12 +722,12 @@ private struct TodayTaskRow: View {
                             Text(task.priority.title)
                                 .foregroundStyle(.secondary)
                         }
-                        .font(.caption)
+                        .font(.callout)
                     }
 
                     if let due = task.dueDate {
                         Label(Day.label(for: due), systemImage: "calendar")
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(Day.isOverdue(due) && !isDone ? .red : .secondary)
                     }
                 }
@@ -732,13 +735,13 @@ private struct TodayTaskRow: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if isCarriedOver && !isDone {
                     Button("Keep for today") {
                         model.setToday(task, date: Day.today)
                     }
                     .glassButton()
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .help("Update this task's Today date to today")
                 }
 
@@ -748,20 +751,20 @@ private struct TodayTaskRow: View {
                     Image(systemName: "xmark")
                 }
                 .glassButton(circle: true)
-                .controlSize(.mini)
+                .controlSize(.small)
                 .help("Remove from Today")
             }
             .opacity(isHovered || isCarriedOver ? 1 : 0.4)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture {
             model.selectedTaskID = task.id
         }
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 1.5)
         )
         .onHover { isHovered = $0 }
