@@ -9,6 +9,7 @@ An <a href="https://github.com/Imhotep-Tech">Imhotep Tech</a> fork of <a href="h
 
 <p align="center">
   <a href="ROADMAP.md">Fork Roadmap &amp; Status</a> ·
+  <a href="SYNC_SETUP.md">Encrypted Sync Setup Guide</a> ·
   <a href="#what-this-fork-adds">What This Fork Adds</a> ·
   <a href="#build-from-source">Build &amp; Test Locally</a> ·
   <a href="#staying-up-to-date-with-upstream">Upstream Sync</a> ·
@@ -36,7 +37,7 @@ ImhotepOpenBoard builds on [igorsyrbu/openboard](https://github.com/igorsyrbu/op
 - **Static Offline-First Web PWA** *(Web PWA ✅)*: Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA in `web/` using IndexedDB + `openboard-sync-wasm` (WASM) + direct GitHub Contents API sync.
 - **Native Android App** *(Android ✅)*: Native Kotlin + Jetpack Compose + Material 3 app in `android/` powered by `openboard-core` via UniFFI Kotlin bindings, offline SQLite, Android Keystore, WorkManager background sync, and adaptive Phone + Tablet UI.
 
-See **[ROADMAP.md](ROADMAP.md)** for the full architecture and phase-by-phase progress.
+See **[ROADMAP.md](ROADMAP.md)** for the full architecture and progress, and **[SYNC_SETUP.md](SYNC_SETUP.md)** for the step-by-step Encrypted GitHub Sync setup guide.
 
 ## Features (from OpenBoard)
 
