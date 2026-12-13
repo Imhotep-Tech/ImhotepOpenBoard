@@ -136,6 +136,7 @@ impl Secrets {
     /// The values of `accounts` that are saved, by account, read from the shared item once.
     pub fn get_many(&self, connector: &str, accounts: &[String]) -> Result<BTreeMap<String, String>, CoreError> {
         let mut stored = self.read_all()?;
+        #[cfg_attr(target_os = "android", allow(unused_mut))]
         let mut found: BTreeMap<String, String> = accounts
             .iter()
             .filter_map(|account| stored.remove(&key(connector, account)).map(|value| (account.clone(), value)))
