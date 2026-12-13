@@ -36,10 +36,11 @@
 - [x] Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA with Service Worker + IndexedDB local storage (`web/src/db.ts`) and direct GitHub Contents API sync (`web/src/sync.ts`, deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
 - [x] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes (Write / Preview), Search (`⌘K`), Labels & Modules filters, Settings › Sync (Dark & Light theme + JSON backup), and Conflict Resolution modal.
 
-### Phase 4: Native Android App (`android/`) — 🔄 Next
-- [ ] Native Kotlin + Jetpack Compose + Material 3 app backed by `openboard-core` via UniFFI Kotlin bindings (`cargo-ndk`).
-- [ ] Offline SQLite storage, Android Keystore for GitHub PAT & passphrase, WorkManager background sync.
-- [ ] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (List + Board), Task detail + Markdown notes, Search, Settings/Sync, and Conflict Resolution screen.
+### Phase 4: Native Android App (`android/`) — ✅ Completed
+- [x] Native Kotlin + Jetpack Compose + Material 3 app (`com.imhoteptech.openboard`, v1.0.0) backed by `openboard-core` via UniFFI Kotlin bindings (`android/build-rust.sh` cross-compiling `libopenboard_core.so` with NDK + `uniffi-bindgen`).
+- [x] Offline SQLite storage, Android Keystore (`EncryptedSharedPreferences`) for GitHub PAT & passphrase, WorkManager periodic background sync + resume/connectivity/debounced auto-sync.
+- [x] Adaptive Phone (bottom nav bar + compact top bar) & Tablet/Landscape (persistent macOS-style sidebar) layout with ImhotepOpenBoard Black & Yellow (`#FACC15` / `#EAB308`) Dark & Light themes and launcher icon.
+- [x] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date `DatePickerDialog` + auto-surfacing + project tasks in Today), Projects (List + horizontal Kanban Board + Labels & Modules filters), Task Detail sheet with Markdown notes (Write / Preview), Search, Settings & Encrypted GitHub Sync, and Conflict Resolution dialog.
 
 ---
 

@@ -17,6 +17,9 @@ impl Secrets {
     /// The store for connectors kept in `root`; the file, when used, is `root/secrets.json`.
     pub fn for_root(root: &std::path::Path) -> Secrets {
         let file = root.join("secrets.json");
+        if cfg!(target_os = "android") {
+            return Secrets::File(file);
+        }
         match std::env::var("OPENBOARD_SECRETS").as_deref() {
             Ok("file") => Secrets::File(file),
             _ => Secrets::System { fallback: file },
@@ -26,29 +29,36 @@ impl Secrets {
     pub fn set(&self, connector: &str, account: &str, value: &str) -> Result<(), CoreError> {
         match self {
             Secrets::File(path) => file_set(path, connector, account, Some(value)),
+            #[cfg(not(target_os = "android"))]
             Secrets::System { fallback } => match entry(connector, account).and_then(|e| e.set_password(value)) {
                 Ok(()) => Ok(()),
                 Err(_) if cfg!(target_os = "linux") => file_set(fallback, connector, account, Some(value)),
                 Err(error) => Err(failed(error)),
             },
+            #[cfg(target_os = "android")]
+            Secrets::System { fallback } => file_set(fallback, connector, account, Some(value)),
         }
     }
 
     pub fn get(&self, connector: &str, account: &str) -> Result<Option<String>, CoreError> {
         match self {
             Secrets::File(path) => Ok(file_read(path)?.remove(&file_key(connector, account))),
+            #[cfg(not(target_os = "android"))]
             Secrets::System { fallback } => match entry(connector, account).and_then(|e| e.get_password()) {
                 Ok(value) => Ok(Some(value)),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(_) if cfg!(target_os = "linux") => Ok(file_read(fallback)?.remove(&file_key(connector, account))),
                 Err(error) => Err(failed(error)),
             },
+            #[cfg(target_os = "android")]
+            Secrets::System { fallback } => Ok(file_read(fallback)?.remove(&file_key(connector, account))),
         }
     }
 
     pub fn delete(&self, connector: &str, account: &str) -> Result<(), CoreError> {
         match self {
             Secrets::File(path) => file_set(path, connector, account, None),
+            #[cfg(not(target_os = "android"))]
             Secrets::System { fallback } => {
                 match entry(connector, account).and_then(|e| e.delete_credential()) {
                     Ok(()) | Err(keyring::Error::NoEntry) => {}
@@ -58,14 +68,24 @@ impl Secrets {
                 // A value kept in the fallback file goes too.
                 if fallback.exists() { file_set(fallback, connector, account, None) } else { Ok(()) }
             }
+            #[cfg(target_os = "android")]
+            Secrets::System { fallback } => {
+                if fallback.exists() {
+                    file_set(fallback, connector, account, None)
+                } else {
+                    Ok(())
+                }
+            }
         }
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn entry(connector: &str, account: &str) -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(&format!("OpenBoard connector {connector}"), account)
 }
 
+#[cfg(not(target_os = "android"))]
 fn failed(error: keyring::Error) -> CoreError {
     CoreError::Storage { message: format!("The system's password store refused: {error}") }
 }
