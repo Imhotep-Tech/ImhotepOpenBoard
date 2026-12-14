@@ -245,7 +245,7 @@ struct SyncBarIndicator: View {
                 sync.syncNow()
             }
         } label: {
-            HStack(spacing: 4) {
+            Group {
                 if sync.state.isSyncing {
                     ProgressView()
                         .controlSize(.mini)
@@ -254,22 +254,9 @@ struct SyncBarIndicator: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(iconColor)
                 }
-                if sync.hasPendingConflicts {
-                    Text("Conflicts")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.orange)
-                } else if sync.isConfigured {
-                    Text(sync.state.isSyncing ? "Syncing" : "Sync")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(iconColor)
-                }
             }
-            .padding(.horizontal, sync.isConfigured || sync.hasPendingConflicts ? 8 : 6)
-            .frame(height: 26)
-            .contentShape(Capsule())
         }
-        .glassButton()
-        .controlSize(.mini)
+        .glassButton(circle: true)
         .disabled(sync.state.isSyncing)
         .focusEffectDisabled()
         .onHover { isHovered = $0 }

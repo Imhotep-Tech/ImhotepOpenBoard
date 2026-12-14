@@ -7,7 +7,7 @@ struct SpaceBar: View {
     let model: AppModel
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             BarButton(symbol: "list.bullet", help: "All Projects (⌘P)") {
                 model.isShowingProjectList.toggle()
             }
@@ -64,36 +64,44 @@ private struct BarButton: View {
     }
 }
 
-/// The project icons in one glass capsule. Up to four show; with more, they scroll inside it and the
-/// current one stays in view.
+/// The project icons in one glass capsule. Up to four show (fewer when the sidebar is narrow); with
+/// more, they scroll inside it and the current one stays in view.
 private struct SpaceIcons: View {
     let model: AppModel
 
-    private static let visibleCount = 4
+    private static let maxVisibleCount = 4
     static let iconSize = 26.0
     private static let spacing = 2.0
+    private static let capsulePadding = 3.0
 
     var body: some View {
-        let scrolls = model.projects.count > Self.visibleCount
-        Group {
-            if scrolls {
-                ScrollViewReader { proxy in
-                    // Lazy, so dozens of projects build only the icons in view.
-                    ScrollView(.horizontal) { LazyHStack(spacing: Self.spacing) { iconList }.scrollTargetLayout() }
-                        .scrollIndicators(.never)
-                        // Whole icons only, never a half one at either edge.
-                        .scrollTargetBehavior(.viewAligned)
-                        .frame(width: Self.width(of: Self.visibleCount), height: Self.iconSize)
-                        .onAppear { scroll(proxy, animated: false) }
-                        .onChange(of: model.spaceID) { scroll(proxy, animated: true) }
+        GeometryReader { geometry in
+            let visible = Self.visibleCount(for: geometry.size.width)
+            let scrolls = model.projects.count > visible
+            Group {
+                if scrolls {
+                    ScrollViewReader { proxy in
+                        // Lazy, so dozens of projects build only the icons in view.
+                        ScrollView(.horizontal) { LazyHStack(spacing: Self.spacing) { iconList }.scrollTargetLayout() }
+                            .scrollIndicators(.never)
+                            // Whole icons only, never a half one at either edge.
+                            .scrollTargetBehavior(.viewAligned)
+                            .frame(width: Self.width(of: visible), height: Self.iconSize)
+                            .onAppear { scroll(proxy, visible: visible, animated: false) }
+                            .onChange(of: model.spaceID) { scroll(proxy, visible: visible, animated: true) }
+                            .onChange(of: visible) { scroll(proxy, visible: visible, animated: false) }
+                            .onChange(of: model.projects.count) { scroll(proxy, visible: visible, animated: true) }
+                    }
+                } else {
+                    HStack(spacing: Self.spacing) { iconList }
                 }
-            } else {
-                HStack(spacing: Self.spacing) { iconList }
             }
+            .padding(Self.capsulePadding)
+            .clipShape(Capsule())
+            .liquidGlass(in: Capsule())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(3)
-        .clipShape(Capsule())
-        .liquidGlass(in: Capsule())
+        .frame(height: Self.iconSize + Self.capsulePadding * 2)
     }
 
     private var iconList: some View {
@@ -103,16 +111,23 @@ private struct SpaceIcons: View {
         }
     }
 
+    private static func visibleCount(for availableWidth: Double) -> Int {
+        let inner = availableWidth - capsulePadding * 2
+        guard inner > 0 else { return 1 }
+        let fit = Int(floor((inner + spacing) / (iconSize + spacing)))
+        return min(max(fit, 1), maxVisibleCount)
+    }
+
     private static func width(of count: Int) -> Double {
         Double(count) * iconSize + Double(max(count - 1, 0)) * spacing
     }
 
     /// Brings the current project's icon into view, second from the left where it can be, so the icons
     /// on both sides of it show too.
-    private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
+    private func scroll(_ proxy: ScrollViewProxy, visible: Int, animated: Bool) {
         let ids = model.projects.map(\.id)
         guard let current = model.spaceID.flatMap(ids.firstIndex(of:)) else { return }
-        let first = min(max(current - 1, 0), max(ids.count - Self.visibleCount, 0))
+        let first = min(max(current - 1, 0), max(ids.count - visible, 0))
         withAnimation(animated ? .snappy : nil) { proxy.scrollTo(ids[first], anchor: .leading) }
     }
 }
