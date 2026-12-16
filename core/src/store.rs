@@ -3235,14 +3235,18 @@ mod tests {
 
         // Local must STILL be dirty because the two items added during sync were not in blob_2.
         assert!(mac.sync_status().unwrap().local_dirty);
-        assert!(mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(
+            mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id)
+        );
         assert!(mac.tasks(project.id.clone()).unwrap().iter().any(|t| t.id == added_task.id));
 
         // 5. Subsequent merge against remote (blob_2) must NOT delete the items added during sync!
         let merge_outcome = mac.sync_merge_remote(blob_2, "sha-2".into(), pass.clone()).unwrap();
         assert!(!merge_outcome.has_conflicts);
         assert!(merge_outcome.needs_push);
-        assert!(mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(
+            mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id)
+        );
         assert!(mac.tasks(project.id.clone()).unwrap().iter().any(|t| t.id == added_task.id));
 
         // 6. Push the follow-up payload and verify another device receives everything.
@@ -3252,7 +3256,9 @@ mod tests {
 
         let phone = store();
         phone.sync_merge_remote(blob_3, "sha-3".into(), pass).unwrap();
-        assert!(phone.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(
+            phone.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id)
+        );
         assert!(phone.tasks(project.id).unwrap().iter().any(|t| t.id == added_task.id));
     }
 
@@ -3272,7 +3278,8 @@ mod tests {
         // 2. Mac creates ONLY a TodayCategory.
         let cat = mac.create_today_category("Health".into(), "green".into()).unwrap();
         assert!(mac.sync_status().unwrap().local_dirty);
-        let mac_merge_1 = mac.sync_merge_remote(mac.sync_export_encrypted(pass.clone()).unwrap(), "sha-1".into(), pass.clone());
+        let mac_merge_1 =
+            mac.sync_merge_remote(mac.sync_export_encrypted(pass.clone()).unwrap(), "sha-1".into(), pass.clone());
         drop(mac_merge_1);
         let blob_2 = mac.sync_export_encrypted(pass.clone()).unwrap();
         mac.sync_mark_pushed("sha-2".into()).unwrap();
