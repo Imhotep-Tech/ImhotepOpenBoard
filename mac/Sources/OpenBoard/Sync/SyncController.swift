@@ -62,6 +62,7 @@ final class SyncController {
     private let defaults: UserDefaults
     private let client: GitHubSyncClient
     private let onStoreUpdated: () -> Void
+    var onSyncFinished: (() -> Void)?
 
     private(set) var state: SyncState = .idle
     private(set) var statusInfo: SyncStatusInfo?
@@ -179,6 +180,7 @@ final class SyncController {
             refreshStatus()
             if !hasPendingConflicts {
                 state = .offline
+                onSyncFinished?()
             }
             return
         }
@@ -381,12 +383,14 @@ final class SyncController {
                 lastSyncCompletedAt = .now
                 if case .offline = state { state = .synced }
                 else if case .error = state { state = .synced }
+                onSyncFinished?()
             case .modified(let remoteFile):
                 lastKnownETag = remoteFile.etag
                 if remoteFile.sha == statusInfo?.lastRemoteSha {
                     lastSyncCompletedAt = .now
                     if case .offline = state { state = .synced }
                     else if case .error = state { state = .synced }
+                    onSyncFinished?()
                     return
                 }
                 // Remote changed on another device: merge and push if needed.
@@ -435,11 +439,14 @@ final class SyncController {
                         if !self.hasPendingConflicts {
                             self.state = .synced
                             self.lastSyncCompletedAt = .now
+                            self.onSyncFinished?()
                         }
                     } catch let error as GitHubSyncError where self.isOfflineError(error) {
                         self.state = .offline
+                        self.onSyncFinished?()
                     } catch {
                         self.state = .error(error.userMessage)
+                        self.onSyncFinished?()
                     }
                 }
             case .notFound:
@@ -498,6 +505,7 @@ final class SyncController {
             refreshStatus()
             if !hasPendingConflicts {
                 state = .offline
+                onSyncFinished?()
             }
             return
         }
@@ -516,11 +524,14 @@ final class SyncController {
                 if !self.hasPendingConflicts {
                     self.state = .synced
                     self.lastSyncCompletedAt = .now
+                    self.onSyncFinished?()
                 }
             } catch let error as GitHubSyncError where self.isOfflineError(error) {
                 self.state = .offline
+                self.onSyncFinished?()
             } catch {
                 self.state = .error(error.userMessage)
+                self.onSyncFinished?()
             }
         }
     }

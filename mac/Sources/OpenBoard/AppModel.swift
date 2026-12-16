@@ -100,6 +100,11 @@ final class AppModel {
     private(set) var todayTasks: [TaskItem] = []
     /// Standalone personal tasks ("My Tasks"), independent of any project.
     private(set) var personalTasks: [PersonalTask] = []
+    /// User-managed categories for Today / personal tasks and routines.
+    private(set) var todayCategories: [TodayCategory] = []
+    /// Recurring routines that automatically create Today tasks.
+    private(set) var routines: [Routine] = []
+    @ObservationIgnored private var lastRoutineDate: String = ""
     private var tasksByLane: [String: [TaskItem]] = [:]
     @ObservationIgnored private(set) var taskRevision: UInt64 = 0
     /// Bumped by every reload. Lookups for a project that isn't open read the store directly, which
@@ -255,7 +260,12 @@ final class AppModel {
             signalSources.append(source)
         }
         watchOutsideChanges()
-        _ = syncController
+        syncController.onSyncFinished = { [weak self] in
+            self?.applyDueRoutinesIfNeeded()
+        }
+        if Launch.isTest || !syncController.autoSyncEnabled || !syncController.isConfigured {
+            applyDueRoutinesIfNeeded()
+        }
     }
 
     /// Reads the connectors again: their settings, last runs, and what is running now.
@@ -472,6 +482,8 @@ final class AppModel {
         }
         todayTasks = attempt { try store.todayTasks(currentDate: Day.today) } ?? []
         personalTasks = attempt { try store.allPersonalTasks() } ?? []
+        todayCategories = attempt { try store.allTodayCategories() } ?? []
+        routines = attempt { try store.allRoutines() } ?? []
         labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
         if let moduleFilter, !modules.contains(where: { $0.id == moduleFilter }) { self.moduleFilter = nil }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)

@@ -7,6 +7,7 @@ private enum TodayScope: String, CaseIterable, Identifiable {
     case today
     case tomorrow
     case upcoming
+    case routines
 
     var id: String { rawValue }
 
@@ -15,6 +16,7 @@ private enum TodayScope: String, CaseIterable, Identifiable {
         case .today: "Today"
         case .tomorrow: "Tomorrow"
         case .upcoming: "Upcoming"
+        case .routines: "Routines"
         }
     }
 
@@ -23,6 +25,7 @@ private enum TodayScope: String, CaseIterable, Identifiable {
         case .today: "sun.max"
         case .tomorrow: "sunrise"
         case .upcoming: "calendar"
+        case .routines: "repeat"
         }
     }
 }
@@ -34,28 +37,38 @@ struct TodayView: View {
     let model: AppModel
     @ViewState private var scope: TodayScope = .today
     @ViewState private var isPickingProjectTasks = false
+    @ViewState private var isManagingCategories = false
+    @ViewState private var isCreatingRoutine = false
+    @ViewState private var editingRoutine: Routine?
+    @ViewState private var selectedCategoryFilter: String?
     @ViewState private var showCompleted = true
 
     // Inline quick-add state
     @ViewState private var newTitle = ""
     @ViewState private var newDate = Date.now
     @ViewState private var newPriority: Priority = .noPriority
+    @ViewState private var newCategoryID: String?
     @ViewState private var editingPersonalTask: PersonalTask?
 
     private var today: String { Day.today }
     private var tomorrow: String { Day.string(daysFromToday: 1) }
 
+    private func matchesCategory(_ task: PersonalTask) -> Bool {
+        guard let filter = selectedCategoryFilter else { return true }
+        return task.categoryId == filter
+    }
+
     // MARK: Today data
 
     private var openPersonalToday: [PersonalTask] {
         model.personalTasks
-            .filter { $0.completedAt == nil && $0.scheduledDate <= today }
+            .filter { $0.completedAt == nil && $0.scheduledDate <= today && matchesCategory($0) }
             .sorted { ($0.scheduledDate, $0.sortOrder) < ($1.scheduledDate, $1.sortOrder) }
     }
 
     private var completedPersonalToday: [PersonalTask] {
         model.personalTasks
-            .filter { $0.completedAt != nil && $0.scheduledDate == today }
+            .filter { $0.completedAt != nil && $0.scheduledDate == today && matchesCategory($0) }
             .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
     }
 
@@ -75,7 +88,7 @@ struct TodayView: View {
 
     private var tomorrowPersonalTasks: [PersonalTask] {
         model.personalTasks
-            .filter { $0.scheduledDate == tomorrow }
+            .filter { $0.scheduledDate == tomorrow && matchesCategory($0) }
             .sorted { ($0.completedAt != nil ? 1 : 0, $0.sortOrder) < ($1.completedAt != nil ? 1 : 0, $1.sortOrder) }
     }
 
@@ -83,7 +96,7 @@ struct TodayView: View {
 
     private var upcomingByDate: [(date: String, tasks: [PersonalTask])] {
         let open = model.personalTasks
-            .filter { $0.completedAt == nil && $0.scheduledDate > today }
+            .filter { $0.completedAt == nil && $0.scheduledDate > today && matchesCategory($0) }
             .sorted { ($0.scheduledDate, $0.sortOrder) < ($1.scheduledDate, $1.sortOrder) }
         let grouped = Dictionary(grouping: open, by: \.scheduledDate)
         return grouped.keys.sorted().map { date in (date, grouped[date] ?? []) }
@@ -93,7 +106,12 @@ struct TodayView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                quickAddBar
+                if scope != .routines {
+                    quickAddBar
+                    if !model.todayCategories.isEmpty {
+                        categoryFilterBar
+                    }
+                }
 
                 switch scope {
                 case .today:
@@ -102,6 +120,8 @@ struct TodayView: View {
                     tomorrowContent
                 case .upcoming:
                     upcomingContent
+                case .routines:
+                    routinesContent
                 }
             }
             .padding(32)
@@ -112,10 +132,20 @@ struct TodayView: View {
             case .today: newDate = .now
             case .tomorrow: newDate = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
             case .upcoming: newDate = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
+            case .routines: break
             }
         }
         .sheet(item: $editingPersonalTask) { task in
             PersonalTaskEditSheet(model: model, task: task)
+        }
+        .sheet(isPresented: $isManagingCategories) {
+            TodayCategoriesSheet(model: model)
+        }
+        .sheet(isPresented: $isCreatingRoutine) {
+            RoutineEditorSheet(model: model, existing: nil)
+        }
+        .sheet(item: $editingRoutine) { routine in
+            RoutineEditorSheet(model: model, existing: routine)
         }
     }
 
@@ -146,6 +176,25 @@ struct TodayView: View {
                     .controlSize(.small)
                     .help("Remove unfinished project tasks carried over from previous days")
                 }
+                Button {
+                    isManagingCategories = true
+                } label: {
+                    Label("Categories", systemImage: "tag")
+                }
+                .glassButton()
+                .controlSize(.small)
+                .help("Manage Today task categories")
+
+                if scope == .routines {
+                    Button {
+                        isCreatingRoutine = true
+                    } label: {
+                        Label("New Routine", systemImage: "plus")
+                    }
+                    .glassButton(prominent: true)
+                    .controlSize(.small)
+                }
+
                 if scope == .today {
                     Button {
                         isPickingProjectTasks.toggle()
@@ -197,6 +246,8 @@ struct TodayView: View {
                 .formatted(date: .complete, time: .omitted)
         case .upcoming:
             "Scheduled personal tasks — they appear in Today automatically when their date arrives."
+        case .routines:
+            "Recurring routines — automatically create Today tasks on their scheduled days."
         }
     }
 
@@ -205,6 +256,7 @@ struct TodayView: View {
         case .today: openPersonalToday.count + openProjectToday.count
         case .tomorrow: tomorrowPersonalTasks.filter { $0.completedAt == nil }.count
         case .upcoming: upcomingByDate.reduce(0) { $0 + $1.tasks.count }
+        case .routines: model.routines.filter(\.enabled).count
         }
     }
 
@@ -231,6 +283,39 @@ struct TodayView: View {
                     .controlSize(.regular)
                     .help("Pick any date")
             }
+
+            Menu {
+                Button {
+                    newCategoryID = nil
+                } label: {
+                    Text("No Category")
+                }
+                if !model.todayCategories.isEmpty {
+                    Divider()
+                    ForEach(model.todayCategories, id: \.id) { cat in
+                        Button {
+                            newCategoryID = cat.id
+                        } label: {
+                            Label(cat.name, systemImage: newCategoryID == cat.id ? "checkmark" : "tag")
+                        }
+                    }
+                }
+            } label: {
+                let selectedCat = model.todayCategories.first { $0.id == newCategoryID }
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(selectedCat.map { Palette.color($0.color) } ?? .secondary.opacity(0.4))
+                        .frame(width: 8, height: 8)
+                    if let selectedCat {
+                        Text(selectedCat.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .glassMenu()
+            .controlSize(.regular)
+            .help("Category")
 
             Menu {
                 ForEach(Priority.all, id: \.self) { level in
@@ -273,10 +358,64 @@ struct TodayView: View {
         model.createPersonalTask(
             title: trimmed,
             scheduledDate: Day.string(from: newDate),
-            priority: newPriority
+            priority: newPriority,
+            categoryId: newCategoryID
         )
         newTitle = ""
         newPriority = .noPriority
+    }
+
+    private var categoryFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button("All") {
+                    selectedCategoryFilter = nil
+                }
+                .glassButton(prominent: selectedCategoryFilter == nil)
+                .controlSize(.small)
+
+                ForEach(model.todayCategories, id: \.id) { cat in
+                    Button {
+                        selectedCategoryFilter = (selectedCategoryFilter == cat.id) ? nil : cat.id
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Palette.color(cat.color))
+                                .frame(width: 8, height: 8)
+                            Text(cat.name)
+                        }
+                    }
+                    .glassButton(prominent: selectedCategoryFilter == cat.id)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var routinesContent: some View {
+        if model.routines.isEmpty {
+            ContentUnavailableView {
+                Label("No Routines Yet", systemImage: "repeat")
+            } description: {
+                Text("Create weekly, monthly, or yearly routines to automatically add Today tasks on their scheduled days.")
+            } actions: {
+                Button("New Routine") { isCreatingRoutine = true }
+                    .glassButton(prominent: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 220)
+            .liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(model.routines, id: \.id) { routine in
+                    RoutineRow(
+                        model: model,
+                        routine: routine,
+                        onEdit: { editingRoutine = routine }
+                    )
+                }
+            }
+        }
     }
 
     // MARK: Today Content
@@ -467,6 +606,10 @@ private struct PersonalTaskRow: View {
     @ViewState private var isHovered = false
 
     private var isDone: Bool { task.completedAt != nil }
+    private var category: TodayCategory? {
+        guard let id = task.categoryId else { return nil }
+        return model.todayCategories.first { $0.id == id }
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -495,6 +638,29 @@ private struct PersonalTaskRow: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(.orange.opacity(0.14), in: Capsule())
+                    }
+
+                    if let category {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Palette.color(category.color))
+                                .frame(width: 7, height: 7)
+                            Text(category.name)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Palette.color(category.color))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Palette.color(category.color).opacity(0.14), in: Capsule())
+                    }
+
+                    if task.routineId != nil {
+                        Label("Routine", systemImage: "repeat")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.secondary.opacity(0.12), in: Capsule())
                     }
                 }
 
@@ -586,6 +752,7 @@ private struct PersonalTaskEditSheet: View {
     @ViewState private var notes: String
     @ViewState private var date: Date
     @ViewState private var priority: Priority
+    @ViewState private var categoryID: String?
 
     init(model: AppModel, task: PersonalTask) {
         self.model = model
@@ -594,6 +761,7 @@ private struct PersonalTaskEditSheet: View {
         _notes = ViewState(wrappedValue: task.notes)
         _date = ViewState(wrappedValue: Day.date(from: task.scheduledDate) ?? .now)
         _priority = ViewState(wrappedValue: task.priority)
+        _categoryID = ViewState(wrappedValue: task.categoryId)
     }
 
     var body: some View {
@@ -611,7 +779,16 @@ private struct PersonalTaskEditSheet: View {
                         Text(level.title).tag(level)
                     }
                 }
-                .frame(width: 170)
+                .frame(width: 150)
+            }
+
+            if !model.todayCategories.isEmpty {
+                Picker("Category", selection: $categoryID) {
+                    Text("No Category").tag(String?.none)
+                    ForEach(model.todayCategories, id: \.id) { cat in
+                        Text(cat.name).tag(String?.some(cat.id))
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -648,6 +825,7 @@ private struct PersonalTaskEditSheet: View {
                     updated.notes = notes
                     updated.scheduledDate = Day.string(from: date)
                     updated.priority = priority
+                    updated.categoryId = categoryID
                     model.updatePersonalTask(updated)
                     dismiss()
                 }
@@ -854,5 +1032,462 @@ private struct TodayTaskPickerPopover: View {
         }
         .padding(14)
         .frame(width: 340)
+    }
+}
+
+// MARK: Routines
+
+extension Routine: Identifiable {}
+extension TodayCategory: Identifiable {}
+
+private struct RoutineRow: View {
+    let model: AppModel
+    let routine: Routine
+    let onEdit: () -> Void
+    @ViewState private var isHovered = false
+
+    private var category: TodayCategory? {
+        guard let id = routine.categoryId else { return nil }
+        return model.todayCategories.first { $0.id == id }
+    }
+
+    private var scheduleSummary: String {
+        switch routine.frequency {
+        case .weekly:
+            let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            let picked = routine.daysOfWeek.sorted().compactMap { day -> String? in
+                guard (1...7).contains(day) else { return nil }
+                return names[Int(day - 1)]
+            }
+            return picked.isEmpty ? "Weekly" : "Weekly · \(picked.joined(separator: ", "))"
+        case .monthly:
+            let day = routine.dayOfMonth ?? 1
+            return "Monthly · Day \(day)"
+        case .yearly:
+            return routine.yearlyDates.isEmpty ? "Yearly" : "Yearly · \(routine.yearlyDates.joined(separator: ", "))"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Toggle("", isOn: Binding(
+                get: { routine.enabled },
+                set: { _ in model.toggleRoutineEnabled(routine) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(routine.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(routine.enabled ? .primary : .secondary)
+
+                    if let category {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Palette.color(category.color))
+                                .frame(width: 7, height: 7)
+                            Text(category.name)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Palette.color(category.color))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Palette.color(category.color).opacity(0.14), in: Capsule())
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Text(scheduleSummary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    if let last = routine.lastGeneratedDate {
+                        Text("· Last added \(Day.label(for: last))")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Button {
+                    onEdit()
+                } label: {
+                    Image(systemName: "pencil")
+                }
+                .glassButton(circle: true)
+                .controlSize(.small)
+                .help("Edit routine")
+
+                Button(role: .destructive) {
+                    model.deleteRoutine(routine)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .glassButton(circle: true)
+                .controlSize(.small)
+                .help("Delete routine")
+            }
+            .opacity(isHovered ? 1 : 0.45)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture(count: 2) { onEdit() }
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct TodayCategoriesSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var newName = ""
+    @ViewState private var newColor = "blue"
+    @ViewState private var editingID: String?
+    @ViewState private var editName = ""
+    @ViewState private var editColor = "blue"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Today Categories")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Button("Done") { dismiss() }
+                    .glassButton(prominent: true)
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            HStack(spacing: 10) {
+                TextField("New category name…", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { addCategory() }
+
+                Menu {
+                    ForEach(Palette.tokens, id: \.self) { token in
+                        Button {
+                            newColor = token
+                        } label: {
+                            Label(token.capitalized, systemImage: newColor == token ? "checkmark.circle.fill" : "circle.fill")
+                        }
+                    }
+                } label: {
+                    Circle()
+                        .fill(Palette.color(newColor))
+                        .frame(width: 14, height: 14)
+                }
+                .glassMenu(circle: true)
+                .controlSize(.regular)
+
+                Button("Add") { addCategory() }
+                    .glassButton(prominent: true)
+                    .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if model.todayCategories.isEmpty {
+                ContentUnavailableView {
+                    Label("No Categories", systemImage: "tag")
+                } description: {
+                    Text("Add categories like Work, Health, or Finance to organize Today tasks and routines.")
+                }
+                .frame(maxWidth: .infinity, minHeight: 140)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(model.todayCategories, id: \.id) { cat in
+                            HStack(spacing: 10) {
+                                if editingID == cat.id {
+                                    TextField("Name", text: $editName)
+                                        .textFieldStyle(.roundedBorder)
+                                    Menu {
+                                        ForEach(Palette.tokens, id: \.self) { token in
+                                            Button(token.capitalized) { editColor = token }
+                                        }
+                                    } label: {
+                                        Circle()
+                                            .fill(Palette.color(editColor))
+                                            .frame(width: 14, height: 14)
+                                    }
+                                    .glassMenu(circle: true)
+                                    Button("Save") {
+                                        var updated = cat
+                                        updated.name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        updated.color = editColor
+                                        model.updateTodayCategory(updated)
+                                        editingID = nil
+                                    }
+                                    .glassButton(prominent: true)
+                                    .controlSize(.small)
+                                    .disabled(editName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                } else {
+                                    Circle()
+                                        .fill(Palette.color(cat.color))
+                                        .frame(width: 10, height: 10)
+                                    Text(cat.name)
+                                        .font(.body)
+                                    Spacer()
+                                    Button {
+                                        editingID = cat.id
+                                        editName = cat.name
+                                        editColor = cat.color
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                    }
+                                    .glassButton(circle: true)
+                                    .controlSize(.small)
+
+                                    Button(role: .destructive) {
+                                        model.deleteTodayCategory(cat)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .glassButton(circle: true)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .liquidGlass(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+    }
+
+    private func addCategory() {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        model.createTodayCategory(name: trimmed, color: newColor)
+        newName = ""
+    }
+}
+
+private struct RoutineEditorSheet: View {
+    let model: AppModel
+    let existing: Routine?
+    @Environment(\.dismiss) private var dismiss
+
+    @ViewState private var title: String
+    @ViewState private var notes: String
+    @ViewState private var priority: Priority
+    @ViewState private var categoryID: String?
+    @ViewState private var frequency: RoutineFrequency
+    @ViewState private var selectedWeekdays: Set<Int32>
+    @ViewState private var dayOfMonth: Int32
+    @ViewState private var yearlyDates: [String]
+    @ViewState private var newYearlyMonth = 1
+    @ViewState private var newYearlyDay = 1
+    @ViewState private var enabled: Bool
+
+    private let weekdayLabels: [(Int32, String)] = [
+        (1, "Mon"), (2, "Tue"), (3, "Wed"), (4, "Thu"), (5, "Fri"), (6, "Sat"), (7, "Sun")
+    ]
+
+    init(model: AppModel, existing: Routine?) {
+        self.model = model
+        self.existing = existing
+        _title = ViewState(wrappedValue: existing?.title ?? "")
+        _notes = ViewState(wrappedValue: existing?.notes ?? "")
+        _priority = ViewState(wrappedValue: existing?.priority ?? .noPriority)
+        _categoryID = ViewState(wrappedValue: existing?.categoryId)
+        _frequency = ViewState(wrappedValue: existing?.frequency ?? .weekly)
+        _selectedWeekdays = ViewState(wrappedValue: Set(existing?.daysOfWeek ?? [1]))
+        _dayOfMonth = ViewState(wrappedValue: existing?.dayOfMonth ?? 1)
+        _yearlyDates = ViewState(wrappedValue: existing?.yearlyDates ?? [])
+        _enabled = ViewState(wrappedValue: existing?.enabled ?? true)
+    }
+
+    private var isValid: Bool {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch frequency {
+        case .weekly: return !selectedWeekdays.isEmpty
+        case .monthly: return (1...31).contains(dayOfMonth)
+        case .yearly: return !yearlyDates.isEmpty
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(existing == nil ? "New Routine" : "Edit Routine")
+                .font(.title3.weight(.semibold))
+
+            TextField("Routine title", text: $title)
+                .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 12) {
+                Picker("Frequency", selection: $frequency) {
+                    Text("Weekly").tag(RoutineFrequency.weekly)
+                    Text("Monthly").tag(RoutineFrequency.monthly)
+                    Text("Yearly").tag(RoutineFrequency.yearly)
+                }
+                .frame(width: 180)
+
+                Picker("Priority", selection: $priority) {
+                    ForEach(Priority.all, id: \.self) { level in
+                        Text(level.title).tag(level)
+                    }
+                }
+                .frame(width: 150)
+
+                if !model.todayCategories.isEmpty {
+                    Picker("Category", selection: $categoryID) {
+                        Text("None").tag(String?.none)
+                        ForEach(model.todayCategories, id: \.id) { cat in
+                            Text(cat.name).tag(String?.some(cat.id))
+                        }
+                    }
+                }
+            }
+
+            switch frequency {
+            case .weekly:
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Repeat on days")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(weekdayLabels, id: \.0) { day, label in
+                            let selected = selectedWeekdays.contains(day)
+                            Button(label) {
+                                if selected {
+                                    selectedWeekdays.remove(day)
+                                } else {
+                                    selectedWeekdays.insert(day)
+                                }
+                            }
+                            .glassButton(prominent: selected)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            case .monthly:
+                HStack(spacing: 10) {
+                    Text("Day of month:")
+                        .font(.callout)
+                    Picker("", selection: $dayOfMonth) {
+                        ForEach(1...31, id: \.self) { d in
+                            Text("Day \(d)").tag(Int32(d))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                    Text("(Shorter months run on the last day)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            case .yearly:
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Dates of the year")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Picker("Month", selection: $newYearlyMonth) {
+                            ForEach(1...12, id: \.self) { m in
+                                Text(Calendar.current.monthSymbols[m - 1]).tag(m)
+                            }
+                        }
+                        .frame(width: 150)
+                        Picker("Day", selection: $newYearlyDay) {
+                            ForEach(1...31, id: \.self) { d in
+                                Text("\(d)").tag(d)
+                            }
+                        }
+                        .frame(width: 80)
+                        Button("Add Date") {
+                            let mmdd = String(format: "%02d-%02d", newYearlyMonth, newYearlyDay)
+                            if !yearlyDates.contains(mmdd) {
+                                yearlyDates.append(mmdd)
+                                yearlyDates.sort()
+                            }
+                        }
+                        .glassButton()
+                        .controlSize(.small)
+                    }
+                    if !yearlyDates.isEmpty {
+                        FlowLayout(spacing: 6) {
+                            ForEach(yearlyDates, id: \.self) { mmdd in
+                                Button {
+                                    yearlyDates.removeAll { $0 == mmdd }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(mmdd)
+                                        Image(systemName: "xmark")
+                                            .font(.caption2)
+                                    }
+                                }
+                                .glassButton()
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Toggle("Enabled", isOn: $enabled)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Notes (optional)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $notes)
+                    .font(.body)
+                    .frame(minHeight: 80)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(.separator, lineWidth: 1)
+                    )
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .glassButton()
+                    .keyboardShortcut(.cancelAction)
+                Button(existing == nil ? "Create Routine" : "Save") {
+                    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let days = Array(selectedWeekdays).sorted()
+                    if let existing {
+                        var updated = existing
+                        updated.title = trimmed
+                        updated.notes = notes
+                        updated.priority = priority
+                        updated.categoryId = categoryID
+                        updated.frequency = frequency
+                        updated.daysOfWeek = days
+                        updated.dayOfMonth = frequency == .monthly ? dayOfMonth : nil
+                        updated.yearlyDates = yearlyDates
+                        updated.enabled = enabled
+                        model.updateRoutine(updated)
+                    } else {
+                        model.createRoutine(
+                            title: trimmed,
+                            notes: notes,
+                            priority: priority,
+                            categoryId: categoryID,
+                            frequency: frequency,
+                            daysOfWeek: days,
+                            dayOfMonth: frequency == .monthly ? dayOfMonth : nil,
+                            yearlyDates: yearlyDates,
+                            enabled: enabled
+                        )
+                    }
+                    dismiss()
+                }
+                .glassButton(prominent: true)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
+            }
+        }
+        .padding(22)
+        .frame(width: 540)
     }
 }

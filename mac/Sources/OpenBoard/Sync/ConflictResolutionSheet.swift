@@ -320,6 +320,8 @@ private extension SyncConflictEntityKind {
         case .module: "Module"
         case .task: "Task"
         case .personalTask: "My Task"
+        case .todayCategory: "Today Category"
+        case .routine: "Routine"
         case .pin: "Pin"
         }
     }

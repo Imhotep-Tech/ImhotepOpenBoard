@@ -19,6 +19,26 @@
             "target": "OpenBoard",
             "configuration": "release",
             "preLaunchTask": "swift: Build Release OpenBoard"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:ImhotepOpenBoard}/mac",
+            "name": "Debug OpenBoard (mac)",
+            "target": "OpenBoard",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug OpenBoard (mac)"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:ImhotepOpenBoard}/mac",
+            "name": "Release OpenBoard (mac)",
+            "target": "OpenBoard",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release OpenBoard (mac)"
         }
     ]
 }

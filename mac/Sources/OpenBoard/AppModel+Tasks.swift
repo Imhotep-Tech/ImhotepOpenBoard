@@ -263,7 +263,8 @@ extension AppModel {
         title: String,
         scheduledDate: String,
         notes: String = "",
-        priority: Priority = .noPriority
+        priority: Priority = .noPriority,
+        categoryId: String? = nil
     ) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -272,7 +273,8 @@ extension AppModel {
                 title: trimmed,
                 scheduledDate: scheduledDate,
                 notes: notes,
-                priority: priority
+                priority: priority,
+                categoryId: categoryId
             )
         }) != nil else { return }
         reloadTasks()
@@ -302,6 +304,90 @@ extension AppModel {
         guard attempt({ try store.deletePersonalTask(id: task.id) }) != nil else { return }
         reloadTasks()
         syncController.notifyLocalMutation()
+    }
+
+    // MARK: Today Categories
+
+    func createTodayCategory(name: String, color: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard attempt({ try store.createTodayCategory(name: trimmed, color: color) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func updateTodayCategory(_ category: TodayCategory) {
+        guard attempt({ try store.updateTodayCategory(category: category) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func deleteTodayCategory(_ category: TodayCategory) {
+        guard attempt({ try store.deleteTodayCategory(id: category.id) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    // MARK: Routines
+
+    func createRoutine(
+        title: String,
+        notes: String = "",
+        priority: Priority = .noPriority,
+        categoryId: String? = nil,
+        frequency: RoutineFrequency,
+        daysOfWeek: [Int32] = [],
+        dayOfMonth: Int32? = nil,
+        yearlyDates: [String] = [],
+        enabled: Bool = true
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard attempt({
+            try store.createRoutine(
+                title: trimmed,
+                notes: notes,
+                priority: priority,
+                categoryId: categoryId,
+                frequency: frequency,
+                daysOfWeek: daysOfWeek,
+                dayOfMonth: dayOfMonth,
+                yearlyDates: yearlyDates,
+                enabled: enabled
+            )
+        }) != nil else { return }
+        _ = attempt { try store.applyDueRoutines(currentDate: Day.today) }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func updateRoutine(_ routine: Routine) {
+        guard attempt({ try store.updateRoutine(routine: routine) }) != nil else { return }
+        _ = attempt { try store.applyDueRoutines(currentDate: Day.today) }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func toggleRoutineEnabled(_ routine: Routine) {
+        guard attempt({ try store.setRoutineEnabled(id: routine.id, enabled: !routine.enabled) }) != nil else { return }
+        _ = attempt { try store.applyDueRoutines(currentDate: Day.today) }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func deleteRoutine(_ routine: Routine) {
+        guard attempt({ try store.deleteRoutine(id: routine.id) }) != nil else { return }
+        reloadTasks()
+        syncController.notifyLocalMutation()
+    }
+
+    func applyDueRoutinesIfNeeded() {
+        let today = Day.today
+        let created = attempt { try store.applyDueRoutines(currentDate: today) } ?? []
+        if !created.isEmpty {
+            reloadTasks()
+            syncController.notifyLocalMutation()
+        }
     }
 
     // MARK: Export and import
