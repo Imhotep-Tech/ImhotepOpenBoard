@@ -22,10 +22,15 @@ import {
   addLabel,
   addModule,
   addPersonalTask,
+  addRoutine,
+  addTodayCategory,
+  applyDueRoutines,
   createProject,
   createProjectTask,
   deletePersonalTask,
   deleteProjectTask,
+  deleteRoutine,
+  deleteTodayCategory,
   getTodayProjectTasks,
   partitionPersonalTasks,
   setProjectTaskToday,
@@ -33,6 +38,8 @@ import {
   toggleProjectTaskDone,
   updatePersonalTask,
   updateProjectTask,
+  updateRoutine,
+  updateTodayCategory,
 } from './store';
 import {
   isSyncConfigured,
@@ -166,6 +173,21 @@ export function App() {
       } finally {
         syncingRef.current = false;
         setIsSyncing(false);
+        // Apply due routines AFTER pull/sync completes so synced last_generated_date prevents duplicates.
+        if (metaRef.current.pending_conflicts.length === 0) {
+          const { snapshot: withRoutines, created } = applyDueRoutines(snapshotRef.current, todayISO());
+          if (created.length > 0) {
+            setSnapshot(withRoutines);
+            void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
+            // Schedule a push for newly generated routine tasks.
+            window.setTimeout(() => {
+              const m = metaRef.current;
+              if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
+                void triggerSync(true);
+              }
+            }, 1500);
+          }
+        }
       }
     },
     [showToast],
@@ -197,13 +219,29 @@ export function App() {
     [scheduleAutoSync],
   );
 
-  // Auto-sync on focus and online
+  // Auto-sync on mount/focus/online; if not configured, apply due routines locally.
   useEffect(() => {
     if (!hydrated) return;
+    const curMeta = metaRef.current;
+    if (curMeta.config.autoSync && isSyncConfigured(curMeta.config) && curMeta.pending_conflicts.length === 0) {
+      void triggerSync(true);
+    } else {
+      const { snapshot: withRoutines, created } = applyDueRoutines(snapshotRef.current, todayISO());
+      if (created.length > 0) {
+        setSnapshot(withRoutines);
+        void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
+      }
+    }
     const onFocusOrOnline = () => {
-      const curMeta = metaRef.current;
-      if (curMeta.config.autoSync && isSyncConfigured(curMeta.config) && curMeta.pending_conflicts.length === 0) {
+      const m = metaRef.current;
+      if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
         void triggerSync(true);
+      } else {
+        const { snapshot: withRoutines, created } = applyDueRoutines(snapshotRef.current, todayISO());
+        if (created.length > 0) {
+          setSnapshot(withRoutines);
+          void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
+        }
       }
     };
     window.addEventListener('focus', onFocusOrOnline);
@@ -267,6 +305,21 @@ export function App() {
       } finally {
         syncingRef.current = false;
         setIsSyncing(false);
+        // Apply due routines AFTER pull/sync completes so synced last_generated_date prevents duplicates.
+        if (metaRef.current.pending_conflicts.length === 0) {
+          const { snapshot: withRoutines, created } = applyDueRoutines(snapshotRef.current, todayISO());
+          if (created.length > 0) {
+            setSnapshot(withRoutines);
+            void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
+            // Schedule a push for newly generated routine tasks.
+            window.setTimeout(() => {
+              const m = metaRef.current;
+              if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
+                void triggerSync(true);
+              }
+            }, 1500);
+          }
+        }
       }
     },
     [showToast],
@@ -540,6 +593,24 @@ export function App() {
               commitSnapshot((prev) => setProjectTaskToday(prev, taskId, todayDate))
             }
             onOpenProjectTask={(task) => setSelectedTaskId(task.id)}
+            onAddCategory={(name, color) =>
+              commitSnapshot((prev) => addTodayCategory(prev, { name, color }).snapshot)
+            }
+            onUpdateCategory={(id, patch) =>
+              commitSnapshot((prev) => updateTodayCategory(prev, id, patch))
+            }
+            onDeleteCategory={(id) =>
+              commitSnapshot((prev) => deleteTodayCategory(prev, id))
+            }
+            onAddRoutine={(input) =>
+              commitSnapshot((prev) => applyDueRoutines(addRoutine(prev, input).snapshot, todayISO()).snapshot)
+            }
+            onUpdateRoutine={(id, patch) =>
+              commitSnapshot((prev) => applyDueRoutines(updateRoutine(prev, id, patch), todayISO()).snapshot)
+            }
+            onDeleteRoutine={(id) =>
+              commitSnapshot((prev) => deleteRoutine(prev, id))
+            }
           />
         )}
 

@@ -1,13 +1,16 @@
 import { isSameLocalDay, todayISO, tomorrowISO } from './dates';
 import {
   type Priority,
+  type RoutineFrequency,
   type SyncLabel,
   type SyncLane,
   type SyncModule,
   type SyncPersonalTask,
   type SyncProject,
+  type SyncRoutine,
   type SyncSnapshot,
   type SyncTask,
+  type SyncTodayCategory,
   type TaskKind,
   type TaskStatus,
   tombstoneKey,
@@ -34,6 +37,14 @@ export function normalizeSnapshot(snap: SyncSnapshot): SyncSnapshot {
     .map((t) => ({ ...t, label_ids: Array.from(new Set(t.label_ids)).sort() }))
     .sort((a, b) => a.id.localeCompare(b.id));
   const personal_tasks = [...snap.personal_tasks].sort((a, b) => a.id.localeCompare(b.id));
+  const today_categories = [...(snap.today_categories ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  const routines = [...(snap.routines ?? [])]
+    .map((r) => ({
+      ...r,
+      days_of_week: Array.from(new Set(r.days_of_week)).sort((a, b) => a - b),
+      yearly_dates: Array.from(new Set(r.yearly_dates)).sort(),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
   const pins = [...snap.pins].sort((a, b) => a.id.localeCompare(b.id));
   const history = [...snap.history].sort(
     (a, b) =>
@@ -56,6 +67,8 @@ export function normalizeSnapshot(snap: SyncSnapshot): SyncSnapshot {
     modules,
     tasks,
     personal_tasks,
+    today_categories,
+    routines,
     pins,
     history,
     tombstones,
@@ -79,6 +92,7 @@ export function addPersonalTask(
     notes?: string;
     scheduled_date: string;
     priority?: Priority;
+    category_id?: string | null;
   },
   now = Date.now(),
 ): { snapshot: SyncSnapshot; task: SyncPersonalTask } {
@@ -91,6 +105,8 @@ export function addPersonalTask(
     notes: input.notes?.trim() ?? '',
     scheduled_date: input.scheduled_date,
     priority: input.priority ?? 'none',
+    category_id: input.category_id ?? null,
+    routine_id: null,
     sort_order: maxOrder + 1,
     created_at: now,
     completed_at: null,
@@ -108,7 +124,9 @@ export function addPersonalTask(
 export function updatePersonalTask(
   snap: SyncSnapshot,
   id: string,
-  patch: Partial<Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority' | 'completed_at'>>,
+  patch: Partial<
+    Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority' | 'category_id' | 'completed_at'>
+  >,
   now = Date.now(),
 ): SyncSnapshot {
   return {
@@ -143,6 +161,238 @@ export function deletePersonalTask(snap: SyncSnapshot, id: string, now = Date.no
     exported_at: now,
     personal_tasks: snap.personal_tasks.filter((t) => t.id !== id),
     tombstones,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Today Categories
+// ---------------------------------------------------------------------------
+
+export function addTodayCategory(
+  snap: SyncSnapshot,
+  input: { name: string; color?: string },
+  now = Date.now(),
+): { snapshot: SyncSnapshot; category: SyncTodayCategory } {
+  const name = input.name.trim();
+  if (!name) throw new Error('Category name cannot be empty.');
+  const categories = snap.today_categories ?? [];
+  const maxOrder = categories.reduce((m, c) => Math.max(m, c.sort_order), -1);
+  const category: SyncTodayCategory = {
+    id: newId(),
+    name,
+    color: input.color?.trim() || 'blue',
+    sort_order: maxOrder + 1,
+    created_at: now,
+  };
+  return {
+    category,
+    snapshot: {
+      ...snap,
+      exported_at: now,
+      today_categories: [...categories, category],
+    },
+  };
+}
+
+export function updateTodayCategory(
+  snap: SyncSnapshot,
+  id: string,
+  patch: Partial<Pick<SyncTodayCategory, 'name' | 'color'>>,
+  now = Date.now(),
+): SyncSnapshot {
+  return {
+    ...snap,
+    exported_at: now,
+    today_categories: (snap.today_categories ?? []).map((c) =>
+      c.id === id
+        ? {
+            ...c,
+            ...patch,
+            name: patch.name !== undefined ? patch.name.trim() || c.name : c.name,
+          }
+        : c,
+    ),
+  };
+}
+
+export function deleteTodayCategory(snap: SyncSnapshot, id: string, now = Date.now()): SyncSnapshot {
+  const tombstones = { ...snap.tombstones, [tombstoneKey('today_category', id)]: now };
+  return {
+    ...snap,
+    exported_at: now,
+    today_categories: (snap.today_categories ?? []).filter((c) => c.id !== id),
+    routines: (snap.routines ?? []).map((r) => (r.category_id === id ? { ...r, category_id: null } : r)),
+    personal_tasks: snap.personal_tasks.map((t) => (t.category_id === id ? { ...t, category_id: null } : t)),
+    tombstones,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Routines
+// ---------------------------------------------------------------------------
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+/** ISO weekday: 1 = Monday .. 7 = Sunday */
+export function isoWeekdayForDate(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const jsDay = dt.getUTCDay(); // 0 = Sun .. 6 = Sat
+  return jsDay === 0 ? 7 : jsDay;
+}
+
+export function isRoutineDueOnDate(routine: SyncRoutine, dateStr: string): boolean {
+  if (!routine.enabled) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (routine.frequency === 'weekly') {
+    return routine.days_of_week.includes(isoWeekdayForDate(dateStr));
+  }
+  if (routine.frequency === 'monthly') {
+    if (routine.day_of_month == null) return false;
+    const maxDay = daysInMonth(y, m);
+    const effective = Math.max(1, Math.min(routine.day_of_month, maxDay));
+    return d === effective;
+  }
+  const mmdd = dateStr.slice(5, 10);
+  return routine.yearly_dates.includes(mmdd);
+}
+
+export function addRoutine(
+  snap: SyncSnapshot,
+  input: {
+    title: string;
+    notes?: string;
+    priority?: Priority;
+    category_id?: string | null;
+    frequency: RoutineFrequency;
+    days_of_week?: number[];
+    day_of_month?: number | null;
+    yearly_dates?: string[];
+    enabled?: boolean;
+  },
+  now = Date.now(),
+): { snapshot: SyncSnapshot; routine: SyncRoutine } {
+  const title = input.title.trim();
+  if (!title) throw new Error('Routine title cannot be empty.');
+  const routines = snap.routines ?? [];
+  const maxOrder = routines.reduce((m, r) => Math.max(m, r.sort_order), -1);
+  const routine: SyncRoutine = {
+    id: newId(),
+    title,
+    notes: input.notes?.trim() ?? '',
+    priority: input.priority ?? 'none',
+    category_id: input.category_id ?? null,
+    frequency: input.frequency,
+    days_of_week: Array.from(new Set(input.days_of_week ?? [])).sort((a, b) => a - b),
+    day_of_month: input.day_of_month ?? null,
+    yearly_dates: Array.from(new Set(input.yearly_dates ?? [])).sort(),
+    enabled: input.enabled ?? true,
+    last_generated_date: null,
+    sort_order: maxOrder + 1,
+    created_at: now,
+  };
+  return {
+    routine,
+    snapshot: {
+      ...snap,
+      exported_at: now,
+      routines: [...routines, routine],
+    },
+  };
+}
+
+export function updateRoutine(
+  snap: SyncSnapshot,
+  id: string,
+  patch: Partial<
+    Pick<
+      SyncRoutine,
+      'title' | 'notes' | 'priority' | 'category_id' | 'frequency' | 'days_of_week' | 'day_of_month' | 'yearly_dates' | 'enabled'
+    >
+  >,
+  now = Date.now(),
+): SyncSnapshot {
+  return {
+    ...snap,
+    exported_at: now,
+    routines: (snap.routines ?? []).map((r) =>
+      r.id === id
+        ? {
+            ...r,
+            ...patch,
+            title: patch.title !== undefined ? patch.title.trim() || r.title : r.title,
+          }
+        : r,
+    ),
+  };
+}
+
+export function deleteRoutine(snap: SyncSnapshot, id: string, now = Date.now()): SyncSnapshot {
+  const tombstones = { ...snap.tombstones, [tombstoneKey('routine', id)]: now };
+  return {
+    ...snap,
+    exported_at: now,
+    routines: (snap.routines ?? []).filter((r) => r.id !== id),
+    personal_tasks: snap.personal_tasks.map((t) => (t.routine_id === id ? { ...t, routine_id: null } : t)),
+    tombstones,
+  };
+}
+
+export function applyDueRoutines(
+  snap: SyncSnapshot,
+  currentDate: string,
+  now = Date.now(),
+): { snapshot: SyncSnapshot; created: SyncPersonalTask[] } {
+  const routines = snap.routines ?? [];
+  if (routines.length === 0) return { snapshot: snap, created: [] };
+  let nextTasks = [...snap.personal_tasks];
+  let nextOrder = nextTasks
+    .filter((t) => t.scheduled_date === currentDate)
+    .reduce((m, t) => Math.max(m, t.sort_order), -1);
+  const created: SyncPersonalTask[] = [];
+  let changed = false;
+
+  const nextRoutines = routines.map((routine) => {
+    if (!routine.enabled) return routine;
+    if (routine.last_generated_date && routine.last_generated_date >= currentDate) return routine;
+    if (!isRoutineDueOnDate(routine, currentDate)) return routine;
+
+    changed = true;
+    const taskId = `rt-${routine.id}-${currentDate}`;
+    if (!nextTasks.some((t) => t.id === taskId)) {
+      nextOrder += 1;
+      const task: SyncPersonalTask = {
+        id: taskId,
+        title: routine.title,
+        notes: routine.notes,
+        scheduled_date: currentDate,
+        priority: routine.priority,
+        category_id: routine.category_id,
+        routine_id: routine.id,
+        sort_order: nextOrder,
+        created_at: now,
+        completed_at: null,
+      };
+      nextTasks.push(task);
+      created.push(task);
+    }
+    return { ...routine, last_generated_date: currentDate };
+  });
+
+  if (!changed) return { snapshot: snap, created: [] };
+  return {
+    created,
+    snapshot: {
+      ...snap,
+      exported_at: now,
+      personal_tasks: nextTasks,
+      routines: nextRoutines,
+    },
   };
 }
 

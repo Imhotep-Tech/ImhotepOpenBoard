@@ -6,10 +6,14 @@ import {
   addLabel,
   addModule,
   addPersonalTask,
+  addRoutine,
+  addTodayCategory,
+  applyDueRoutines,
   createProject,
   createProjectTask,
   deletePersonalTask,
   deleteProjectTask,
+  deleteTodayCategory,
   getTodayProjectTasks,
   partitionPersonalTasks,
   setProjectTaskToday,
@@ -161,5 +165,56 @@ describe('IndexedDB persistence and UTF-8 base64 helpers', () => {
   it('round-trips UTF-8 strings with emojis and non-ASCII via base64', () => {
     const sample = '{"title":"ImhotepOpenBoard ⚡ مرحبا 日本語"}';
     expect(base64ToUtf8(utf8ToBase64(sample))).toBe(sample);
+  });
+});
+
+describe('Today categories and Routines', () => {
+  it('creates categories, evaluates weekly/monthly/yearly routines without duplication, and handles category deletion', () => {
+    let snap = emptySnapshot(1_700_000_000_000);
+    const catRes = addTodayCategory(snap, { name: 'Health', color: 'green' });
+    snap = catRes.snapshot;
+    const healthId = catRes.category.id;
+
+    // 2026-12-16 is Wednesday (ISO weekday 3)
+    const weekly = addRoutine(snap, {
+      title: 'Workout',
+      priority: 'high',
+      category_id: healthId,
+      frequency: 'weekly',
+      days_of_week: [1, 3, 5],
+    });
+    snap = weekly.snapshot;
+
+    const monthly = addRoutine(snap, {
+      title: 'Pay rent',
+      frequency: 'monthly',
+      day_of_month: 31,
+    });
+    snap = monthly.snapshot;
+
+    const yearly = addRoutine(snap, {
+      title: 'Annual review',
+      frequency: 'yearly',
+      yearly_dates: ['12-16'],
+    });
+    snap = yearly.snapshot;
+
+    const run1 = applyDueRoutines(snap, '2026-12-16');
+    expect(run1.created.map((t) => t.title)).toEqual(['Workout', 'Annual review']);
+    expect(run1.created[0].category_id).toBe(healthId);
+    expect(run1.created[0].routine_id).toBe(weekly.routine.id);
+
+    // Re-running on the same day does not duplicate
+    const run2 = applyDueRoutines(run1.snapshot, '2026-12-16');
+    expect(run2.created).toHaveLength(0);
+
+    // Monthly day 31 clamps to Feb 28 in non-leap year 2027-02-28
+    const feb = applyDueRoutines(run2.snapshot, '2027-02-28');
+    expect(feb.created.some((t) => t.routine_id === monthly.routine.id)).toBe(true);
+
+    // Deleting category clears category_id on tasks & routines without deleting them
+    const afterDel = deleteTodayCategory(feb.snapshot, healthId);
+    expect(afterDel.today_categories).toHaveLength(0);
+    expect(afterDel.personal_tasks.find((t) => t.title === 'Workout')?.category_id).toBeNull();
   });
 });

@@ -8,28 +8,85 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Repeat,
   Sun,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import { formatFriendlyDate, nextWeekISO, todayISO, tomorrowISO } from '../dates';
 import { getTodayProjectTasks, partitionPersonalTasks } from '../store';
-import type { Priority, SyncPersonalTask, SyncProject, SyncSnapshot, SyncTask } from '../types';
+import type {
+  Priority,
+  RoutineFrequency,
+  SyncPersonalTask,
+  SyncProject,
+  SyncRoutine,
+  SyncSnapshot,
+  SyncTask,
+  SyncTodayCategory,
+} from '../types';
 
-type TodayTab = 'today' | 'tomorrow' | 'upcoming';
+type TodayTab = 'today' | 'tomorrow' | 'upcoming' | 'routines';
+
+const CATEGORY_COLORS: { value: string; hex: string }[] = [
+  { value: 'indigo', hex: '#6366f1' },
+  { value: 'blue', hex: '#3b82f6' },
+  { value: 'teal', hex: '#14b8a6' },
+  { value: 'green', hex: '#22c55e' },
+  { value: 'amber', hex: '#f59e0b' },
+  { value: 'orange', hex: '#f97316' },
+  { value: 'red', hex: '#ef4444' },
+  { value: 'pink', hex: '#ec4899' },
+  { value: 'purple', hex: '#a855f7' },
+  { value: 'gray', hex: '#94a3b8' },
+];
+
+function categoryColorHex(color: string): string {
+  return CATEGORY_COLORS.find((c) => c.value === color)?.hex ?? '#3b82f6';
+}
 
 interface TodayViewProps {
   snapshot: SyncSnapshot;
-  onAddPersonalTask: (input: { title: string; scheduled_date: string; priority: Priority }) => void;
+  onAddPersonalTask: (input: {
+    title: string;
+    scheduled_date: string;
+    priority: Priority;
+    category_id?: string | null;
+  }) => void;
   onUpdatePersonalTask: (
     id: string,
-    patch: Partial<Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority'>>,
+    patch: Partial<Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority' | 'category_id'>>,
   ) => void;
   onTogglePersonalTask: (id: string) => void;
   onDeletePersonalTask: (id: string) => void;
   onToggleProjectTaskDone: (taskId: string) => void;
   onSetProjectTaskToday: (taskId: string, todayDate: string | null) => void;
   onOpenProjectTask: (task: SyncTask) => void;
+  onAddCategory: (name: string, color: string) => void;
+  onUpdateCategory: (id: string, patch: Partial<Pick<SyncTodayCategory, 'name' | 'color'>>) => void;
+  onDeleteCategory: (id: string) => void;
+  onAddRoutine: (input: {
+    title: string;
+    notes?: string;
+    priority?: Priority;
+    category_id?: string | null;
+    frequency: RoutineFrequency;
+    days_of_week?: number[];
+    day_of_month?: number | null;
+    yearly_dates?: string[];
+    enabled?: boolean;
+  }) => void;
+  onUpdateRoutine: (
+    id: string,
+    patch: Partial<
+      Pick<
+        SyncRoutine,
+        'title' | 'notes' | 'priority' | 'category_id' | 'frequency' | 'days_of_week' | 'day_of_month' | 'yearly_dates' | 'enabled'
+      >
+    >,
+  ) => void;
+  onDeleteRoutine: (id: string) => void;
 }
 
 const PRIORITIES: { value: Priority; label: string }[] = [
@@ -49,6 +106,12 @@ export function TodayView({
   onToggleProjectTaskDone,
   onSetProjectTaskToday,
   onOpenProjectTask,
+  onAddCategory,
+  onUpdateCategory,
+  onDeleteCategory,
+  onAddRoutine,
+  onUpdateRoutine,
+  onDeleteRoutine,
 }: TodayViewProps) {
   const today = todayISO();
   const tomorrow = tomorrowISO();
@@ -58,16 +121,34 @@ export function TodayView({
   const [quickTitle, setQuickTitle] = useState('');
   const [quickDate, setQuickDate] = useState<string>(today);
   const [quickPriority, setQuickPriority] = useState<Priority>('none');
+  const [quickCategoryId, setQuickCategoryId] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [editingPersonal, setEditingPersonal] = useState<SyncPersonalTask | null>(null);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
+  const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+  const [editingRoutine, setEditingRoutine] = useState<SyncRoutine | 'new' | null>(null);
   const [completedOpen, setCompletedOpen] = useState(false);
 
+  const categories = snapshot.today_categories ?? [];
+  const routines = snapshot.routines ?? [];
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, SyncTodayCategory>();
+    for (const c of categories) map.set(c.id, c);
+    return map;
+  }, [categories]);
+
+  const filteredPersonalTasks = useMemo(() => {
+    if (!categoryFilter) return snapshot.personal_tasks;
+    return snapshot.personal_tasks.filter((t) => (t.category_id ?? null) === categoryFilter);
+  }, [snapshot.personal_tasks, categoryFilter]);
+
   const buckets = useMemo(
-    () => partitionPersonalTasks(snapshot.personal_tasks, today, tomorrow),
-    [snapshot.personal_tasks, today, tomorrow],
+    () => partitionPersonalTasks(filteredPersonalTasks, today, tomorrow),
+    [filteredPersonalTasks, today, tomorrow],
   );
 
   const projectToday = useMemo(
@@ -92,6 +173,7 @@ export function TodayView({
       title,
       scheduled_date: quickDate || today,
       priority: quickPriority,
+      category_id: quickCategoryId || null,
     });
     setQuickTitle('');
     setQuickPriority('none');
@@ -107,6 +189,7 @@ export function TodayView({
   const renderPersonalRow = (task: SyncPersonalTask) => {
     const isDone = task.completed_at !== null;
     const isCarryover = !isDone && task.scheduled_date < today;
+    const cat = task.category_id ? categoryMap.get(task.category_id) : undefined;
 
     return (
       <div key={task.id} className={`task-row ${isDone ? 'done' : ''}`}>
@@ -136,6 +219,25 @@ export function TodayView({
             {isCarryover && (
               <span className="badge badge-warn">
                 From {formatFriendlyDate(task.scheduled_date, today).toLowerCase()}
+              </span>
+            )}
+            {cat && (
+              <span className="label-pill" style={{ borderColor: categoryColorHex(cat.color) }}>
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: categoryColorHex(cat.color),
+                    display: 'inline-block',
+                  }}
+                />
+                {cat.name}
+              </span>
+            )}
+            {task.routine_id && (
+              <span className="label-pill">
+                <Repeat size={11} /> Routine
               </span>
             )}
             {task.priority !== 'none' && (
@@ -326,11 +428,29 @@ export function TodayView({
             >
               Upcoming <span className="badge">{buckets.upcomingCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'routines'}
+              className={`tab-btn ${tab === 'routines' ? 'active' : ''}`}
+              onClick={() => handleTabSwitch('routines')}
+            >
+              <Repeat size={13} /> Routines <span className="badge">{routines.filter((r) => r.enabled).length}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowCategoriesModal(true)}
+              title="Manage Today categories"
+            >
+              <Tag size={13} /> Categories
+            </button>
           </div>
         </div>
 
         {/* Inline Quick-Add Bar */}
-        <form className="quick-add-card" onSubmit={handleQuickAdd}>
+        {tab !== 'routines' && (
+          <form className="quick-add-card" onSubmit={handleQuickAdd}>
           <div className="quick-add-row">
             <input
               type="text"
@@ -398,9 +518,26 @@ export function TodayView({
               />
             )}
 
+            {categories.length > 0 && (
+              <select
+                className="select"
+                style={{ padding: '4px 8px', fontSize: 12 }}
+                value={quickCategoryId}
+                aria-label="Category"
+                onChange={(e) => setQuickCategoryId(e.target.value)}
+              >
+                <option value="">No category</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
               className="select"
-              style={{ padding: '4px 8px', fontSize: 12, marginLeft: 'auto' }}
+              style={{ padding: '4px 8px', fontSize: 12, marginLeft: categories.length > 0 ? 0 : 'auto' }}
               value={quickPriority}
               aria-label="Priority"
               onChange={(e) => setQuickPriority(e.target.value as Priority)}
@@ -413,6 +550,39 @@ export function TodayView({
             </select>
           </div>
         </form>
+        )}
+
+        {/* Category Filter Bar */}
+        {tab !== 'routines' && categories.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+            <button
+              type="button"
+              className={`chip-btn ${categoryFilter === null ? 'active' : ''}`}
+              onClick={() => setCategoryFilter(null)}
+            >
+              All
+            </button>
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`chip-btn ${categoryFilter === c.id ? 'active' : ''}`}
+                onClick={() => setCategoryFilter((cur) => (cur === c.id ? null : c.id))}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: categoryColorHex(c.color),
+                    display: 'inline-block',
+                  }}
+                />
+                {c.name}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* TODAY TAB */}
         {tab === 'today' && (
@@ -517,12 +687,105 @@ export function TodayView({
             )}
           </div>
         )}
+
+        {/* ROUTINES TAB */}
+        {tab === 'routines' && (
+          <div className="section-block">
+            <div className="section-header">
+              <div className="section-title">
+                Routines <span className="badge">{routines.length}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setEditingRoutine('new')}
+              >
+                <Plus size={14} /> New Routine
+              </button>
+            </div>
+            {routines.length === 0 ? (
+              <div className="empty-state">
+                No routines yet. Create weekly, monthly, or yearly routines to automatically add Today tasks on their scheduled days.
+              </div>
+            ) : (
+              <div className="task-list">
+                {routines.map((r) => {
+                  const cat = r.category_id ? categoryMap.get(r.category_id) : undefined;
+                  const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                  const scheduleLabel =
+                    r.frequency === 'weekly'
+                      ? `Weekly · ${r.days_of_week.map((d) => weekdayNames[d - 1] ?? d).join(', ')}`
+                      : r.frequency === 'monthly'
+                        ? `Monthly · Day ${r.day_of_month ?? 1}`
+                        : `Yearly · ${r.yearly_dates.join(', ')}`;
+                  return (
+                    <div key={r.id} className={`task-row ${r.enabled ? '' : 'done'}`}>
+                      <input
+                        type="checkbox"
+                        checked={r.enabled}
+                        aria-label={`Toggle ${r.title}`}
+                        onChange={() => onUpdateRoutine(r.id, { enabled: !r.enabled })}
+                      />
+                      <div
+                        className="task-row-body"
+                        onClick={() => setEditingRoutine(r)}
+                        role="button"
+                        tabIndex={0}
+                      >
+                        <div className="task-row-title">{r.title}</div>
+                        <div className="task-row-meta">
+                          <span>{scheduleLabel}</span>
+                          {cat && (
+                            <span className="label-pill" style={{ borderColor: categoryColorHex(cat.color) }}>
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: '50%',
+                                  background: categoryColorHex(cat.color),
+                                  display: 'inline-block',
+                                }}
+                              />
+                              {cat.name}
+                            </span>
+                          )}
+                          {r.last_generated_date && (
+                            <span>Last added {formatFriendlyDate(r.last_generated_date, today)}</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="task-row-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Edit routine"
+                          onClick={() => setEditingRoutine(r)}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Delete routine"
+                          onClick={() => onDeleteRoutine(r.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Edit Personal Task Modal */}
       {editingPersonal && (
         <EditPersonalTaskModal
           task={editingPersonal}
+          categories={categories}
           onClose={() => setEditingPersonal(null)}
           onSave={(patch) => {
             onUpdatePersonalTask(editingPersonal.id, patch);
@@ -531,6 +794,34 @@ export function TodayView({
           onDelete={() => {
             onDeletePersonalTask(editingPersonal.id);
             setEditingPersonal(null);
+          }}
+        />
+      )}
+
+      {/* Categories Manager Modal */}
+      {showCategoriesModal && (
+        <CategoriesModal
+          categories={categories}
+          onClose={() => setShowCategoriesModal(false)}
+          onAdd={onAddCategory}
+          onUpdate={onUpdateCategory}
+          onDelete={onDeleteCategory}
+        />
+      )}
+
+      {/* Routine Editor Modal */}
+      {editingRoutine && (
+        <RoutineEditorModal
+          routine={editingRoutine === 'new' ? null : editingRoutine}
+          categories={categories}
+          onClose={() => setEditingRoutine(null)}
+          onSave={(input) => {
+            if (editingRoutine === 'new') {
+              onAddRoutine(input);
+            } else {
+              onUpdateRoutine(editingRoutine.id, input);
+            }
+            setEditingRoutine(null);
           }}
         />
       )}
@@ -588,19 +879,22 @@ export function TodayView({
 
 function EditPersonalTaskModal({
   task,
+  categories,
   onClose,
   onSave,
   onDelete,
 }: {
   task: SyncPersonalTask;
+  categories: SyncTodayCategory[];
   onClose: () => void;
-  onSave: (patch: Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority'>) => void;
+  onSave: (patch: Pick<SyncPersonalTask, 'title' | 'notes' | 'scheduled_date' | 'priority' | 'category_id'>) => void;
   onDelete: () => void;
 }) {
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes);
   const [scheduledDate, setScheduledDate] = useState(task.scheduled_date);
   const [priority, setPriority] = useState<Priority>(task.priority);
+  const [categoryId, setCategoryId] = useState<string>(task.category_id ?? '');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -610,6 +904,7 @@ function EditPersonalTaskModal({
       notes,
       scheduled_date: scheduledDate || todayISO(),
       priority,
+      category_id: categoryId || null,
     });
   };
 
@@ -658,6 +953,23 @@ function EditPersonalTaskModal({
               </select>
             </div>
           </div>
+          {categories.length > 0 && (
+            <div className="field-group">
+              <label className="field-label">Category</label>
+              <select
+                className="select"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+              >
+                <option value="">No category</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field-group">
             <label className="field-label">Notes</label>
             <textarea
@@ -680,6 +992,384 @@ function EditPersonalTaskModal({
               Save Changes
             </button>
           </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function CategoriesModal({
+  categories,
+  onClose,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: {
+  categories: SyncTodayCategory[];
+  onClose: () => void;
+  onAdd: (name: string, color: string) => void;
+  onUpdate: (id: string, patch: Partial<Pick<SyncTodayCategory, 'name' | 'color'>>) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [newName, setNewName] = useState('');
+  const [newColor, setNewColor] = useState('blue');
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    onAdd(newName.trim(), newColor);
+    setNewName('');
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">Today Categories</h2>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <form onSubmit={handleAdd} style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            <input
+              type="text"
+              className="input"
+              placeholder="New category name…"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              style={{ flex: 1 }}
+            />
+            <select
+              className="select"
+              value={newColor}
+              onChange={(e) => setNewColor(e.target.value)}
+              aria-label="Category color"
+            >
+              {CATEGORY_COLORS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.value}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="btn btn-primary" disabled={!newName.trim()}>
+              Add
+            </button>
+          </form>
+
+          {categories.length === 0 ? (
+            <div className="empty-state">
+              No categories yet. Add categories like Work, Health, or Finance.
+            </div>
+          ) : (
+            <div className="task-list">
+              {categories.map((c) => (
+                <div key={c.id} className="task-row">
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: '50%',
+                      background: categoryColorHex(c.color),
+                      flexShrink: 0,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ flex: 1, padding: '4px 8px' }}
+                    defaultValue={c.name}
+                    onBlur={(e) => {
+                      const val = e.target.value.trim();
+                      if (val && val !== c.name) onUpdate(c.id, { name: val });
+                    }}
+                  />
+                  <select
+                    className="select"
+                    style={{ padding: '4px 8px', fontSize: 12 }}
+                    value={c.color}
+                    onChange={(e) => onUpdate(c.id, { color: e.target.value })}
+                  >
+                    {CATEGORY_COLORS.map((col) => (
+                      <option key={col.value} value={col.value}>
+                        {col.value}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Delete ${c.name}`}
+                    onClick={() => onDelete(c.id)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RoutineEditorModal({
+  routine,
+  categories,
+  onClose,
+  onSave,
+}: {
+  routine: SyncRoutine | null;
+  categories: SyncTodayCategory[];
+  onClose: () => void;
+  onSave: (input: {
+    title: string;
+    notes: string;
+    priority: Priority;
+    category_id: string | null;
+    frequency: RoutineFrequency;
+    days_of_week: number[];
+    day_of_month: number | null;
+    yearly_dates: string[];
+    enabled: boolean;
+  }) => void;
+}) {
+  const [title, setTitle] = useState(routine?.title ?? '');
+  const [notes, setNotes] = useState(routine?.notes ?? '');
+  const [priority, setPriority] = useState<Priority>(routine?.priority ?? 'none');
+  const [categoryId, setCategoryId] = useState<string>(routine?.category_id ?? '');
+  const [frequency, setFrequency] = useState<RoutineFrequency>(routine?.frequency ?? 'weekly');
+  const [daysOfWeek, setDaysOfWeek] = useState<number[]>(routine?.days_of_week ?? [1]);
+  const [dayOfMonth, setDayOfMonth] = useState<number>(routine?.day_of_month ?? 1);
+  const [yearlyDates, setYearlyDates] = useState<string[]>(routine?.yearly_dates ?? []);
+  const [newYearlyMonth, setNewYearlyMonth] = useState(1);
+  const [newYearlyDay, setNewYearlyDay] = useState(1);
+  const [enabled, setEnabled] = useState(routine?.enabled ?? true);
+
+  const weekdayLabels = [
+    { d: 1, label: 'Mon' },
+    { d: 2, label: 'Tue' },
+    { d: 3, label: 'Wed' },
+    { d: 4, label: 'Thu' },
+    { d: 5, label: 'Fri' },
+    { d: 6, label: 'Sat' },
+    { d: 7, label: 'Sun' },
+  ];
+
+  const isValid =
+    Boolean(title.trim()) &&
+    (frequency === 'weekly'
+      ? daysOfWeek.length > 0
+      : frequency === 'monthly'
+        ? dayOfMonth >= 1 && dayOfMonth <= 31
+        : yearlyDates.length > 0);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValid) return;
+    onSave({
+      title: title.trim(),
+      notes,
+      priority,
+      category_id: categoryId || null,
+      frequency,
+      days_of_week: [...daysOfWeek].sort((a, b) => a - b),
+      day_of_month: frequency === 'monthly' ? dayOfMonth : null,
+      yearly_dates: [...yearlyDates].sort(),
+      enabled,
+    });
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
+        <div className="modal-header">
+          <h2 className="modal-title">{routine ? 'Edit Routine' : 'New Routine'}</h2>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <div className="field-group">
+            <label className="field-label">Title</label>
+            <input
+              type="text"
+              className="input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g., Morning workout, Pay rent"
+              autoFocus
+            />
+          </div>
+
+          <div className="grid-2">
+            <div className="field-group">
+              <label className="field-label">Frequency</label>
+              <select
+                className="select"
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value as RoutineFrequency)}
+              >
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
+            <div className="field-group">
+              <label className="field-label">Priority</label>
+              <select
+                className="select"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as Priority)}
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {categories.length > 0 && (
+            <div className="field-group">
+              <label className="field-label">Category</label>
+              <select
+                className="select"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+              >
+                <option value="">No category</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {frequency === 'weekly' && (
+            <div className="field-group">
+              <label className="field-label">Days of the week</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {weekdayLabels.map(({ d, label }) => {
+                  const active = daysOfWeek.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`chip-btn ${active ? 'active' : ''}`}
+                      onClick={() =>
+                        setDaysOfWeek((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]))
+                      }
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {frequency === 'monthly' && (
+            <div className="field-group">
+              <label className="field-label">Day of month (1-31)</label>
+              <input
+                type="number"
+                className="input"
+                min={1}
+                max={31}
+                value={dayOfMonth}
+                onChange={(e) => setDayOfMonth(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
+              />
+            </div>
+          )}
+
+          {frequency === 'yearly' && (
+            <div className="field-group">
+              <label className="field-label">Dates of the year (MM-DD)</label>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                <select
+                  className="select"
+                  value={newYearlyMonth}
+                  onChange={(e) => setNewYearlyMonth(Number(e.target.value))}
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={m}>
+                      {new Date(2024, m - 1, 1).toLocaleString(undefined, { month: 'short' })}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  value={newYearlyDay}
+                  onChange={(e) => setNewYearlyDay(Number(e.target.value))}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    const mmdd = `${String(newYearlyMonth).padStart(2, '0')}-${String(newYearlyDay).padStart(2, '0')}`;
+                    if (!yearlyDates.includes(mmdd)) {
+                      setYearlyDates((cur) => [...cur, mmdd].sort());
+                    }
+                  }}
+                >
+                  Add Date
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {yearlyDates.map((mmdd) => (
+                  <button
+                    key={mmdd}
+                    type="button"
+                    className="chip-btn active"
+                    onClick={() => setYearlyDates((cur) => cur.filter((x) => x !== mmdd))}
+                  >
+                    {mmdd} <X size={11} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="field-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              Enabled
+            </label>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">Notes (optional)</label>
+            <textarea
+              className="textarea"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional notes…"
+            />
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!isValid}>
+            {routine ? 'Save Routine' : 'Create Routine'}
+          </button>
         </div>
       </form>
     </div>

@@ -21,6 +21,8 @@ import uniffi.openboard_core.NewProject
 import uniffi.openboard_core.PersonalTask
 import uniffi.openboard_core.Priority
 import uniffi.openboard_core.Project
+import uniffi.openboard_core.Routine
+import uniffi.openboard_core.RoutineFrequency
 import uniffi.openboard_core.SearchResults
 import uniffi.openboard_core.SyncConflictRecord
 import uniffi.openboard_core.SyncConflictResolution
@@ -30,6 +32,7 @@ import uniffi.openboard_core.TaskKind
 import uniffi.openboard_core.TaskLabel
 import uniffi.openboard_core.TaskStatus
 import uniffi.openboard_core.ThemeMode
+import uniffi.openboard_core.TodayCategory
 
 data class OpenBoardUiState(
     val projects: List<Project> = emptyList(),
@@ -38,6 +41,8 @@ data class OpenBoardUiState(
     val labelsByProject: Map<String, List<TaskLabel>> = emptyMap(),
     val modulesByProject: Map<String, List<Module>> = emptyMap(),
     val personalTasks: List<PersonalTask> = emptyList(),
+    val todayCategories: List<TodayCategory> = emptyList(),
+    val routines: List<Routine> = emptyList(),
     val todayTasks: List<TaskItem> = emptyList(),
     val syncState: SyncUiState = SyncUiState.Idle,
     val syncStatusInfo: SyncStatusInfo? = null,
@@ -77,8 +82,18 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         reloadAll()
+        if (!_uiState.value.syncSettings.isConfigured || !prefs.autoSync) {
+            applyDueRoutinesIfNeeded()
+        }
         viewModelScope.launch {
-            syncManager.state.collect { st -> _uiState.update { it.copy(syncState = st) } }
+            syncManager.state.collect { st ->
+                _uiState.update { it.copy(syncState = st) }
+                if ((st is SyncUiState.Synced || st is SyncUiState.Offline || st is SyncUiState.Error) &&
+                    _uiState.value.pendingConflicts.isEmpty()
+                ) {
+                    applyDueRoutinesIfNeeded()
+                }
+            }
         }
         viewModelScope.launch {
             syncManager.statusInfo.collect { info -> _uiState.update { it.copy(syncStatusInfo = info) } }
@@ -109,8 +124,10 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
                         modulesMap[p.id] = store.modules(p.id)
                     }
                     val personal = store.allPersonalTasks()
+                    val categories = store.allTodayCategories()
+                    val routines = store.allRoutines()
                     val today = store.todayTasks(DateUtils.todayIso())
-                    LoadedSnapshot(projects, lanesMap, tasksMap, labelsMap, modulesMap, personal, today)
+                    LoadedSnapshot(projects, lanesMap, tasksMap, labelsMap, modulesMap, personal, categories, routines, today)
                 }
             }.onSuccess { snap ->
                 _uiState.update { cur ->
@@ -121,6 +138,8 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
                         labelsByProject = snap.labels,
                         modulesByProject = snap.modules,
                         personalTasks = snap.personal,
+                        todayCategories = snap.todayCategories,
+                        routines = snap.routines,
                         todayTasks = snap.today,
                         isLoading = false,
                     )
@@ -140,6 +159,8 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
         val labels: Map<String, List<TaskLabel>>,
         val modules: Map<String, List<Module>>,
         val personal: List<PersonalTask>,
+        val todayCategories: List<TodayCategory>,
+        val routines: List<Routine>,
         val today: List<TaskItem>,
     )
 
@@ -163,10 +184,96 @@ class OpenBoardViewModel(private val container: AppContainer) : ViewModel() {
 
     // MARK: Personal Tasks
 
-    fun createPersonalTask(title: String, scheduledDate: String, notes: String = "", priority: Priority = Priority.NO_PRIORITY) {
+    fun createPersonalTask(
+        title: String,
+        scheduledDate: String,
+        notes: String = "",
+        priority: Priority = Priority.NO_PRIORITY,
+        categoryId: String? = null,
+    ) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
-        mutate { store.createPersonalTask(trimmed, scheduledDate, notes, priority) }
+        mutate { store.createPersonalTask(trimmed, scheduledDate, notes, priority, categoryId) }
+    }
+
+    // MARK: Today Categories
+
+    fun createTodayCategory(name: String, color: String = "blue") {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        mutate { store.createTodayCategory(trimmed, color) }
+    }
+
+    fun updateTodayCategory(category: TodayCategory) {
+        mutate { store.updateTodayCategory(category) }
+    }
+
+    fun deleteTodayCategory(category: TodayCategory) {
+        mutate { store.deleteTodayCategory(category.id) }
+    }
+
+    // MARK: Routines
+
+    fun createRoutine(
+        title: String,
+        notes: String = "",
+        priority: Priority = Priority.NO_PRIORITY,
+        categoryId: String? = null,
+        frequency: RoutineFrequency,
+        daysOfWeek: List<Int> = emptyList(),
+        dayOfMonth: Int? = null,
+        yearlyDates: List<String> = emptyList(),
+        enabled: Boolean = true,
+    ) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        mutate {
+            store.createRoutine(
+                title = trimmed,
+                notes = notes,
+                priority = priority,
+                categoryId = categoryId,
+                frequency = frequency,
+                daysOfWeek = daysOfWeek,
+                dayOfMonth = dayOfMonth,
+                yearlyDates = yearlyDates,
+                enabled = enabled,
+            )
+            store.applyDueRoutines(DateUtils.todayIso())
+        }
+    }
+
+    fun updateRoutine(routine: Routine) {
+        mutate {
+            store.updateRoutine(routine)
+            store.applyDueRoutines(DateUtils.todayIso())
+        }
+    }
+
+    fun setRoutineEnabled(routine: Routine, enabled: Boolean) {
+        mutate {
+            store.setRoutineEnabled(routine.id, enabled)
+            store.applyDueRoutines(DateUtils.todayIso())
+        }
+    }
+
+    fun deleteRoutine(routine: Routine) {
+        mutate { store.deleteRoutine(routine.id) }
+    }
+
+    fun applyDueRoutinesIfNeeded() {
+        viewModelScope.launch {
+            val created = runCatching {
+                withContext(Dispatchers.IO) {
+                    store.applyDueRoutines(DateUtils.todayIso())
+                }
+            }.getOrNull().orEmpty()
+            if (created.isNotEmpty()) {
+                reloadAll()
+                syncManager.refreshStatus()
+                syncManager.notifyLocalMutation()
+            }
+        }
     }
 
     fun togglePersonalTaskCompleted(task: PersonalTask) {

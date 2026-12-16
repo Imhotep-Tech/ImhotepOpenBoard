@@ -4,6 +4,7 @@ export const SNAPSHOT_VERSION = 1;
 export type TaskStatus = 'backlog' | 'todo' | 'doing' | 'done';
 export type Priority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
 export type TaskKind = 'task' | 'bug' | 'feature' | 'improvement';
+export type RoutineFrequency = 'weekly' | 'monthly' | 'yearly';
 
 export interface SyncProject {
   id: string;
@@ -82,9 +83,35 @@ export interface SyncPersonalTask {
   /** YYYY-MM-DD */
   scheduled_date: string;
   priority: Priority;
+  category_id?: string | null;
+  routine_id?: string | null;
   sort_order: number;
   created_at: number;
   completed_at: number | null;
+}
+
+export interface SyncTodayCategory {
+  id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface SyncRoutine {
+  id: string;
+  title: string;
+  notes: string;
+  priority: Priority;
+  category_id: string | null;
+  frequency: RoutineFrequency;
+  days_of_week: number[];
+  day_of_month: number | null;
+  yearly_dates: string[];
+  enabled: boolean;
+  last_generated_date: string | null;
+  sort_order: number;
+  created_at: number;
 }
 
 export interface SyncPin {
@@ -114,6 +141,8 @@ export interface SyncSnapshot {
   modules: SyncModule[];
   tasks: SyncTask[];
   personal_tasks: SyncPersonalTask[];
+  today_categories?: SyncTodayCategory[];
+  routines?: SyncRoutine[];
   pins: SyncPin[];
   history: SyncTaskChange[];
   tombstones: Record<string, number>;
@@ -128,6 +157,9 @@ export type ConflictEntityKind =
   | 'task'
   | 'personaltask'
   | 'personal_task'
+  | 'todaycategory'
+  | 'today_category'
+  | 'routine'
   | 'pin';
 
 export type ConflictKind = 'field_conflict' | 'delete_vs_edit';
@@ -191,6 +223,8 @@ export function emptySnapshot(now = Date.now()): SyncSnapshot {
     modules: [],
     tasks: [],
     personal_tasks: [],
+    today_categories: [],
+    routines: [],
     pins: [],
     history: [],
     tombstones: {},
@@ -216,7 +250,7 @@ export function defaultSyncMeta(): SyncMeta {
 }
 
 export function tombstoneKey(
-  kind: 'project' | 'lane' | 'label' | 'cycle' | 'module' | 'task' | 'personal_task' | 'pin',
+  kind: 'project' | 'lane' | 'label' | 'cycle' | 'module' | 'task' | 'personal_task' | 'today_category' | 'routine' | 'pin',
   id: string,
 ): string {
   return `${kind}:${id}`;
