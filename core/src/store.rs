@@ -9,9 +9,9 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, PersonalTask, Pin,
-    PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
-    normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    PinKind, Priority, Project, Routine, RoutineFrequency, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    TodayCategory, is_routine_due_on_date, normalize_agent, normalize_claim_key, normalized_key,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date, validate_yearly_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::sync::{self, SyncConflictRecord, SyncConflictResolution, SyncMergeOutcome, SyncStatusInfo};
@@ -534,10 +534,12 @@ impl ProjectStore {
         scheduled_date: String,
         notes: String,
         priority: Priority,
+        category_id: Option<String>,
     ) -> Result<PersonalTask, CoreError> {
         let title = required_text(&title, "Task title")?;
         validate_date(&scheduled_date)?;
         let connection = self.connection();
+        let category_id = normalize_category_id(&connection, category_id)?;
         let task = PersonalTask {
             id: db::new_id(),
             title,
@@ -545,6 +547,8 @@ impl ProjectStore {
             sort_order: db::next_personal_task_order(&connection, &scheduled_date)?,
             scheduled_date,
             priority,
+            category_id,
+            routine_id: None,
             created_at: db::now_millis(),
             completed_at: None,
         };
@@ -552,17 +556,19 @@ impl ProjectStore {
         Ok(task)
     }
 
-    /// Updates title, notes, scheduled date, priority, and completion state of a standalone personal task.
+    /// Updates title, notes, scheduled date, priority, category, and completion state of a standalone personal task.
     pub fn update_personal_task(&self, task: PersonalTask) -> Result<PersonalTask, CoreError> {
         let title = required_text(&task.title, "Task title")?;
         validate_date(&task.scheduled_date)?;
         let connection = self.connection();
         let saved = db::personal_task(&connection, &task.id)?;
+        let category_id = normalize_category_id(&connection, task.category_id)?;
         let updated = PersonalTask {
             title,
             notes: task.notes,
             scheduled_date: task.scheduled_date,
             priority: task.priority,
+            category_id,
             completed_at: task.completed_at,
             ..saved
         };
@@ -631,6 +637,183 @@ impl ProjectStore {
     /// All standalone personal tasks across all dates.
     pub fn all_personal_tasks(&self) -> Result<Vec<PersonalTask>, CoreError> {
         db::all_personal_tasks(&self.connection())
+    }
+
+    // MARK: Today Categories
+
+    pub fn all_today_categories(&self) -> Result<Vec<TodayCategory>, CoreError> {
+        db::all_today_categories(&self.connection())
+    }
+
+    pub fn create_today_category(&self, name: String, color: String) -> Result<TodayCategory, CoreError> {
+        let name = required_text(&name, "Category name")?;
+        let color = normalized_category_color(&color);
+        let connection = self.connection();
+        let category = TodayCategory {
+            id: db::new_id(),
+            name,
+            color,
+            sort_order: db::next_today_category_order(&connection)?,
+            created_at: db::now_millis(),
+        };
+        db::upsert_today_category(&connection, &category)?;
+        Ok(category)
+    }
+
+    pub fn update_today_category(&self, category: TodayCategory) -> Result<TodayCategory, CoreError> {
+        let name = required_text(&category.name, "Category name")?;
+        let color = normalized_category_color(&category.color);
+        let connection = self.connection();
+        let saved = db::today_category(&connection, &category.id)?;
+        let updated = TodayCategory { name, color, ..saved };
+        db::upsert_today_category(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    pub fn delete_today_category(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let deleted = transaction.execute("DELETE FROM today_category WHERE id = ?1", [&id])?;
+        if deleted == 0 {
+            return Err(CoreError::not_found(&id));
+        }
+        db::record_tombstone(&transaction, "today_category", &id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    // MARK: Routines
+
+    pub fn all_routines(&self) -> Result<Vec<Routine>, CoreError> {
+        db::all_routines(&self.connection())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_routine(
+        &self,
+        title: String,
+        notes: String,
+        priority: Priority,
+        category_id: Option<String>,
+        frequency: RoutineFrequency,
+        days_of_week: Vec<i32>,
+        day_of_month: Option<i32>,
+        yearly_dates: Vec<String>,
+        enabled: bool,
+    ) -> Result<Routine, CoreError> {
+        let title = required_text(&title, "Routine title")?;
+        let (days_of_week, day_of_month, yearly_dates) =
+            validate_routine_schedule(frequency, days_of_week, day_of_month, yearly_dates)?;
+        let connection = self.connection();
+        let category_id = normalize_category_id(&connection, category_id)?;
+        let routine = Routine {
+            id: db::new_id(),
+            title,
+            notes,
+            priority,
+            category_id,
+            frequency,
+            days_of_week,
+            day_of_month,
+            yearly_dates,
+            enabled,
+            last_generated_date: None,
+            sort_order: db::next_routine_order(&connection)?,
+            created_at: db::now_millis(),
+        };
+        db::upsert_routine(&connection, &routine)?;
+        Ok(routine)
+    }
+
+    pub fn update_routine(&self, routine: Routine) -> Result<Routine, CoreError> {
+        let title = required_text(&routine.title, "Routine title")?;
+        let (days_of_week, day_of_month, yearly_dates) = validate_routine_schedule(
+            routine.frequency,
+            routine.days_of_week,
+            routine.day_of_month,
+            routine.yearly_dates,
+        )?;
+        let connection = self.connection();
+        let saved = db::routine(&connection, &routine.id)?;
+        let category_id = normalize_category_id(&connection, routine.category_id)?;
+        let updated = Routine {
+            title,
+            notes: routine.notes,
+            priority: routine.priority,
+            category_id,
+            frequency: routine.frequency,
+            days_of_week,
+            day_of_month,
+            yearly_dates,
+            enabled: routine.enabled,
+            ..saved
+        };
+        db::upsert_routine(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    pub fn set_routine_enabled(&self, id: String, enabled: bool) -> Result<Routine, CoreError> {
+        let connection = self.connection();
+        let saved = db::routine(&connection, &id)?;
+        let updated = Routine { enabled, ..saved };
+        db::upsert_routine(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    pub fn delete_routine(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let deleted = transaction.execute("DELETE FROM routine WHERE id = ?1", [&id])?;
+        if deleted == 0 {
+            return Err(CoreError::not_found(&id));
+        }
+        db::record_tombstone(&transaction, "routine", &id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Evaluates all enabled routines for `current_date` (`YYYY-MM-DD`).
+    /// For each routine due on `current_date` whose `last_generated_date` is earlier than `current_date` (or `None`),
+    /// creates a Today `PersonalTask` with deterministic id `rt-{routine_id}-{current_date}` and marks
+    /// `last_generated_date = Some(current_date)` in the same transaction so synced devices never duplicate it.
+    pub fn apply_due_routines(&self, current_date: String) -> Result<Vec<PersonalTask>, CoreError> {
+        validate_date(&current_date)?;
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let routines = db::all_routines(&transaction)?;
+        let mut created = Vec::new();
+        for mut routine in routines {
+            if !routine.enabled {
+                continue;
+            }
+            if routine.last_generated_date.as_deref().is_some_and(|d| d >= current_date.as_str()) {
+                continue;
+            }
+            if !is_routine_due_on_date(&routine, &current_date)? {
+                continue;
+            }
+            let task_id = format!("rt-{}-{current_date}", routine.id);
+            if db::personal_task(&transaction, &task_id).is_err() {
+                let task = PersonalTask {
+                    id: task_id,
+                    title: routine.title.clone(),
+                    notes: routine.notes.clone(),
+                    scheduled_date: current_date.clone(),
+                    priority: routine.priority,
+                    category_id: routine.category_id.clone(),
+                    routine_id: Some(routine.id.clone()),
+                    sort_order: db::next_personal_task_order(&transaction, &current_date)?,
+                    created_at: db::now_millis(),
+                    completed_at: None,
+                };
+                db::upsert_personal_task(&transaction, &task)?;
+                created.push(task);
+            }
+            routine.last_generated_date = Some(current_date.clone());
+            db::upsert_routine(&transaction, &routine)?;
+        }
+        transaction.commit()?;
+        Ok(created)
     }
     pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
         let connection = self.connection();
@@ -1841,6 +2024,68 @@ fn updated_label(connection: &Connection, label: TaskLabel) -> Result<TaskLabel,
     Ok(updated)
 }
 
+fn normalized_category_color(color: &str) -> String {
+    let trimmed = color.trim();
+    if trimmed.is_empty() { "blue".to_string() } else { trimmed.to_string() }
+}
+
+fn normalize_category_id(connection: &Connection, category_id: Option<String>) -> Result<Option<String>, CoreError> {
+    match category_id {
+        Some(id) if !id.trim().is_empty() => {
+            let trimmed = id.trim().to_string();
+            db::today_category(connection, &trimmed)?;
+            Ok(Some(trimmed))
+        }
+        _ => Ok(None),
+    }
+}
+
+type RoutineSchedule = (Vec<i32>, Option<i32>, Vec<String>);
+
+fn validate_routine_schedule(
+    frequency: RoutineFrequency,
+    days_of_week: Vec<i32>,
+    day_of_month: Option<i32>,
+    yearly_dates: Vec<String>,
+) -> Result<RoutineSchedule, CoreError> {
+    let mut clean_days: Vec<i32> = days_of_week.into_iter().filter(|d| (1..=7).contains(d)).collect();
+    clean_days.sort_unstable();
+    clean_days.dedup();
+
+    let clean_dom = match day_of_month {
+        Some(d) if (1..=31).contains(&d) => Some(d),
+        Some(_) => return Err(CoreError::invalid("Day of month must be between 1 and 31.")),
+        None => None,
+    };
+
+    let mut clean_yearly = Vec::with_capacity(yearly_dates.len());
+    for raw in yearly_dates {
+        clean_yearly.push(validate_yearly_date(&raw)?);
+    }
+    clean_yearly.sort();
+    clean_yearly.dedup();
+
+    match frequency {
+        RoutineFrequency::Weekly => {
+            if clean_days.is_empty() {
+                return Err(CoreError::invalid("Select at least one day of the week."));
+            }
+        }
+        RoutineFrequency::Monthly => {
+            if clean_dom.is_none() {
+                return Err(CoreError::invalid("Choose a day of the month (1-31)."));
+            }
+        }
+        RoutineFrequency::Yearly => {
+            if clean_yearly.is_empty() {
+                return Err(CoreError::invalid("Add at least one date of the year (MM-DD)."));
+            }
+        }
+    }
+
+    Ok((clean_days, clean_dom, clean_yearly))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2700,15 +2945,22 @@ mod tests {
         assert!(store.projects(true).unwrap().is_empty());
 
         let yesterday = store
-            .create_personal_task("Call dentist".into(), "2026-12-12".into(), String::new(), Priority::High)
+            .create_personal_task("Call dentist".into(), "2026-12-12".into(), String::new(), Priority::High, None)
             .unwrap();
-        let today =
-            store.create_personal_task("Gym".into(), "2026-12-13".into(), "Leg day".into(), Priority::Medium).unwrap();
+        let today = store
+            .create_personal_task("Gym".into(), "2026-12-13".into(), "Leg day".into(), Priority::Medium, None)
+            .unwrap();
         let tomorrow = store
-            .create_personal_task("Renew passport".into(), "2026-12-14".into(), String::new(), Priority::NoPriority)
+            .create_personal_task(
+                "Renew passport".into(),
+                "2026-12-14".into(),
+                String::new(),
+                Priority::NoPriority,
+                None,
+            )
             .unwrap();
         let next_week = store
-            .create_personal_task("Pay rent".into(), "2026-12-20".into(), String::new(), Priority::Urgent)
+            .create_personal_task("Pay rent".into(), "2026-12-20".into(), String::new(), Priority::Urgent, None)
             .unwrap();
 
         let titles = |list: Vec<PersonalTask>| list.into_iter().map(|t| t.title).collect::<Vec<_>>();
@@ -2747,6 +2999,121 @@ mod tests {
         store.delete_personal_task(tomorrow.id).unwrap();
         store.delete_personal_task(next_week.id).unwrap();
         assert_eq!(store.all_personal_tasks().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn today_categories_and_routines_create_tasks_without_duplication_across_sync() {
+        let device_a = store();
+        let health = device_a.create_today_category("Health".into(), "green".into()).unwrap();
+        let finance = device_a.create_today_category("Finance".into(), "amber".into()).unwrap();
+
+        // 2026-12-16 is Wednesday (ISO weekday 3).
+        let weekly = device_a
+            .create_routine(
+                "Workout".into(),
+                "30 min".into(),
+                Priority::High,
+                Some(health.id.clone()),
+                RoutineFrequency::Weekly,
+                vec![1, 3, 5],
+                None,
+                vec![],
+                true,
+            )
+            .unwrap();
+        let monthly = device_a
+            .create_routine(
+                "Pay rent".into(),
+                String::new(),
+                Priority::Urgent,
+                Some(finance.id.clone()),
+                RoutineFrequency::Monthly,
+                vec![],
+                Some(31),
+                vec![],
+                true,
+            )
+            .unwrap();
+        let yearly = device_a
+            .create_routine(
+                "Annual review".into(),
+                String::new(),
+                Priority::Medium,
+                None,
+                RoutineFrequency::Yearly,
+                vec![],
+                None,
+                vec!["12-16".into()],
+                true,
+            )
+            .unwrap();
+        let _paused = device_a
+            .create_routine(
+                "Paused routine".into(),
+                String::new(),
+                Priority::NoPriority,
+                None,
+                RoutineFrequency::Weekly,
+                vec![3],
+                None,
+                vec![],
+                false,
+            )
+            .unwrap();
+
+        // On 2026-12-16 (Wed, Dec 16): weekly + yearly trigger, monthly (31st) and paused do not.
+        let created = device_a.apply_due_routines("2026-12-16".into()).unwrap();
+        assert_eq!(created.len(), 2);
+        assert_eq!(created[0].title, "Workout");
+        assert_eq!(created[0].category_id.as_deref(), Some(health.id.as_str()));
+        assert_eq!(created[0].routine_id.as_deref(), Some(weekly.id.as_str()));
+        assert_eq!(created[1].title, "Annual review");
+        assert_eq!(created[1].routine_id.as_deref(), Some(yearly.id.as_str()));
+
+        // Re-running on the same day does not duplicate.
+        assert!(device_a.apply_due_routines("2026-12-16".into()).unwrap().is_empty());
+
+        // Monthly 31st clamps to Feb 28 in non-leap year 2027-02-28.
+        let feb_created = device_a.apply_due_routines("2027-02-28".into()).unwrap();
+        assert!(feb_created.iter().any(|t| t.routine_id.as_deref() == Some(monthly.id.as_str())));
+
+        // Export/import preserves categories and routines.
+        let exported = device_a.export_json().unwrap();
+        let imported = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        imported.import_json(exported, ImportMode::Replace).unwrap();
+        assert_eq!(imported.all_today_categories().unwrap().len(), 2);
+        assert_eq!(imported.all_routines().unwrap().len(), 4);
+
+        // Multi-device sync: Device A pushes, Device B pulls first -> does NOT duplicate on 2026-12-16.
+        let pass = "routine-sync-secret";
+        let payload_a = device_a.sync_export_encrypted(pass.into()).unwrap();
+        device_a.sync_mark_pushed("sha-1".into()).unwrap();
+
+        let device_b = store();
+        let outcome_b = device_b.sync_merge_remote(payload_a, "sha-1".into(), pass.into()).unwrap();
+        assert!(!outcome_b.has_conflicts);
+        assert!(device_b.apply_due_routines("2026-12-16".into()).unwrap().is_empty());
+        assert_eq!(device_b.personal_tasks_for_today("2026-12-16".into()).unwrap().len(), 2);
+
+        // Simultaneous offline generation on 2026-12-18 (Friday, weekday 5) on both Device A and Device B
+        // merges cleanly into ONE task with zero conflicts!
+        let a_fri = device_a.apply_due_routines("2026-12-18".into()).unwrap();
+        let b_fri = device_b.apply_due_routines("2026-12-18".into()).unwrap();
+        assert_eq!(a_fri.len(), 1);
+        assert_eq!(b_fri.len(), 1);
+
+        let payload_a2 = device_a.sync_export_encrypted(pass.into()).unwrap();
+        let merge_ab = device_b.sync_merge_remote(payload_a2, "sha-2".into(), pass.into()).unwrap();
+        assert!(!merge_ab.has_conflicts);
+        let tasks_b = device_b.personal_tasks_on_date("2026-12-18".into()).unwrap();
+        assert_eq!(tasks_b.len(), 1);
+        assert_eq!(tasks_b[0].title, "Workout");
+
+        // Deleting a category sets category_id = None on tasks/routines without deleting them.
+        device_b.delete_today_category(health.id).unwrap();
+        let tasks_after_cat_del = device_b.personal_tasks_on_date("2026-12-18".into()).unwrap();
+        assert_eq!(tasks_after_cat_del.len(), 1);
+        assert_eq!(tasks_after_cat_del[0].category_id, None);
     }
 
     #[test]

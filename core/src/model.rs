@@ -350,10 +350,100 @@ pub struct PersonalTask {
     pub scheduled_date: String,
     #[serde(default)]
     pub priority: Priority,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub routine_id: Option<String>,
     pub sort_order: i64,
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+}
+
+/// User-managed category for Today / personal tasks and routines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct TodayCategory {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    pub sort_order: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum RoutineFrequency {
+    #[default]
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl RoutineFrequency {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+            Self::Yearly => "yearly",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "weekly" => Some(Self::Weekly),
+            "monthly" => Some(Self::Monthly),
+            "yearly" => Some(Self::Yearly),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for RoutineFrequency {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for RoutineFrequency {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        Self::parse(value.as_str()?).ok_or(FromSqlError::InvalidType)
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Recurring template that automatically creates a Today `PersonalTask` on matching calendar dates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct Routine {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub frequency: RoutineFrequency,
+    /// For `Weekly`: ISO weekdays `1` (Mon) .. `7` (Sun).
+    #[serde(default)]
+    pub days_of_week: Vec<i32>,
+    /// For `Monthly`: day of month `1..=31`. Clamped to the month's last day if shorter.
+    #[serde(default)]
+    pub day_of_month: Option<i32>,
+    /// For `Yearly`: `"MM-DD"` calendar dates, e.g. `["01-01", "12-25"]`.
+    #[serde(default)]
+    pub yearly_dates: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Last calendar date (`YYYY-MM-DD`) on which this routine generated a Today task.
+    #[serde(default)]
+    pub last_generated_date: Option<String>,
+    pub sort_order: i64,
+    pub created_at: i64,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
@@ -731,13 +821,61 @@ pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn days_in_month(year: u32, month: u32) -> u32 {
+pub(crate) fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }
+}
+
+/// ISO weekday (`1` = Monday .. `7` = Sunday) for a validated `YYYY-MM-DD` date.
+pub(crate) fn iso_weekday_for_date(year: i64, month: i64, day: i64) -> i32 {
+    // Howard Hinnant's civil-from-days / days-from-civil algorithm (1970-01-01 = day 0 = Thursday = 4).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    ((days + 3).rem_euclid(7) + 1) as i32
+}
+
+pub(crate) fn validate_yearly_date(value: &str) -> Result<String, CoreError> {
+    let trimmed = value.trim();
+    validate_date(&format!("2024-{trimmed}"))
+        .map_err(|_| CoreError::invalid(format!("'{trimmed}' is not a month-day in MM-DD form.")))?;
+    Ok(trimmed.to_string())
+}
+
+pub(crate) fn is_routine_due_on_date(routine: &Routine, date: &str) -> Result<bool, CoreError> {
+    validate_date(date)?;
+    if !routine.enabled {
+        return Ok(false);
+    }
+    let year: u32 = date[0..4].parse().map_err(|_| CoreError::invalid("Invalid date."))?;
+    let month: u32 = date[5..7].parse().map_err(|_| CoreError::invalid("Invalid date."))?;
+    let day: u32 = date[8..10].parse().map_err(|_| CoreError::invalid("Invalid date."))?;
+    Ok(match routine.frequency {
+        RoutineFrequency::Weekly => {
+            let weekday = iso_weekday_for_date(i64::from(year), i64::from(month), i64::from(day));
+            routine.days_of_week.contains(&weekday)
+        }
+        RoutineFrequency::Monthly => {
+            let Some(target) = routine.day_of_month else {
+                return Ok(false);
+            };
+            let max_day = days_in_month(year, month) as i32;
+            let effective = target.clamp(1, max_day);
+            day as i32 == effective
+        }
+        RoutineFrequency::Yearly => {
+            let mm_dd = &date[5..10];
+            routine.yearly_dates.iter().any(|d| d == mm_dd)
+        }
+    })
 }
 
 #[cfg(test)]

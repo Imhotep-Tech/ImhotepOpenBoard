@@ -4,7 +4,7 @@ use crate::SyncError;
 use crate::types::{
     ConflictChoice, ConflictEntityKind, ConflictKind, ConflictResolution, MergeResult, SNAPSHOT_FORMAT,
     SNAPSHOT_VERSION, SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject,
-    SyncSnapshot, SyncTask, SyncTaskChange, tombstone_key,
+    SyncRoutine, SyncSnapshot, SyncTask, SyncTaskChange, SyncTodayCategory, tombstone_key,
 };
 
 /// Performs a 3-way field-level merge of `local` and `remote` against an optional `base` snapshot.
@@ -109,6 +109,32 @@ pub fn merge_snapshots(base: Option<&SyncSnapshot>, local: &SyncSnapshot, remote
         &mut conflicts,
     );
 
+    let today_categories = merge_collection(
+        ConflictEntityKind::TodayCategory,
+        base.map(|s| s.today_categories.as_slice()),
+        &local.today_categories,
+        &remote.today_categories,
+        |c| &c.id,
+        |c| c.name.clone(),
+        merge_today_category,
+        &mut tombstones,
+        exported_at,
+        &mut conflicts,
+    );
+
+    let routines = merge_collection(
+        ConflictEntityKind::Routine,
+        base.map(|s| s.routines.as_slice()),
+        &local.routines,
+        &remote.routines,
+        |r| &r.id,
+        |r| r.title.clone(),
+        merge_routine,
+        &mut tombstones,
+        exported_at,
+        &mut conflicts,
+    );
+
     let pins = merge_collection(
         ConflictEntityKind::Pin,
         base.map(|s| s.pins.as_slice()),
@@ -135,6 +161,8 @@ pub fn merge_snapshots(base: Option<&SyncSnapshot>, local: &SyncSnapshot, remote
         modules,
         tasks,
         personal_tasks,
+        today_categories,
+        routines,
         pins,
         history,
         tombstones,
@@ -797,6 +825,28 @@ fn merge_personal_task(
             fmt_str,
             conflicts,
         ),
+        category_id: merge_field(
+            k,
+            id,
+            label,
+            "category_id",
+            base.map(|b| &b.category_id),
+            &local.category_id,
+            &remote.category_id,
+            fmt_opt_str,
+            conflicts,
+        ),
+        routine_id: merge_field(
+            k,
+            id,
+            label,
+            "routine_id",
+            base.map(|b| &b.routine_id),
+            &local.routine_id,
+            &remote.routine_id,
+            fmt_opt_str,
+            conflicts,
+        ),
         sort_order: merge_order(base.map(|b| b.sort_order), local.sort_order, remote.sort_order),
         created_at: local.created_at.min(remote.created_at),
         completed_at: merge_field(
@@ -810,6 +860,163 @@ fn merge_personal_task(
             fmt_opt_i64,
             conflicts,
         ),
+    }
+}
+
+fn merge_today_category(
+    base: Option<&SyncTodayCategory>,
+    local: &SyncTodayCategory,
+    remote: &SyncTodayCategory,
+    conflicts: &mut Vec<SyncConflict>,
+) -> SyncTodayCategory {
+    let id = &local.id;
+    let label = &local.name;
+    let k = ConflictEntityKind::TodayCategory;
+    SyncTodayCategory {
+        id: local.id.clone(),
+        name: merge_field(k, id, label, "name", base.map(|b| &b.name), &local.name, &remote.name, fmt_str, conflicts),
+        color: merge_field(
+            k,
+            id,
+            label,
+            "color",
+            base.map(|b| &b.color),
+            &local.color,
+            &remote.color,
+            fmt_str,
+            conflicts,
+        ),
+        sort_order: merge_order(base.map(|b| b.sort_order), local.sort_order, remote.sort_order),
+        created_at: local.created_at.min(remote.created_at),
+    }
+}
+
+#[allow(clippy::ptr_arg)]
+fn fmt_i32_vec(v: &Vec<i32>) -> Option<String> {
+    Some(v.iter().map(i32::to_string).collect::<Vec<_>>().join(", "))
+}
+
+fn merge_routine(
+    base: Option<&SyncRoutine>,
+    local: &SyncRoutine,
+    remote: &SyncRoutine,
+    conflicts: &mut Vec<SyncConflict>,
+) -> SyncRoutine {
+    let id = &local.id;
+    let label = &local.title;
+    let k = ConflictEntityKind::Routine;
+    // `last_generated_date` is monotonic (YYYY-MM-DD): take the latest date so two devices
+    // generating on different days (or the same day) never trigger a conflict or duplicate.
+    let last_generated_date = match (&local.last_generated_date, &remote.last_generated_date) {
+        (Some(l), Some(r)) => Some(if l >= r { l.clone() } else { r.clone() }),
+        (Some(l), None) => Some(l.clone()),
+        (None, Some(r)) => Some(r.clone()),
+        (None, None) => None,
+    };
+    SyncRoutine {
+        id: local.id.clone(),
+        title: merge_field(
+            k,
+            id,
+            label,
+            "title",
+            base.map(|b| &b.title),
+            &local.title,
+            &remote.title,
+            fmt_str,
+            conflicts,
+        ),
+        notes: merge_field(
+            k,
+            id,
+            label,
+            "notes",
+            base.map(|b| &b.notes),
+            &local.notes,
+            &remote.notes,
+            fmt_str,
+            conflicts,
+        ),
+        priority: merge_field(
+            k,
+            id,
+            label,
+            "priority",
+            base.map(|b| &b.priority),
+            &local.priority,
+            &remote.priority,
+            fmt_str,
+            conflicts,
+        ),
+        category_id: merge_field(
+            k,
+            id,
+            label,
+            "category_id",
+            base.map(|b| &b.category_id),
+            &local.category_id,
+            &remote.category_id,
+            fmt_opt_str,
+            conflicts,
+        ),
+        frequency: merge_field(
+            k,
+            id,
+            label,
+            "frequency",
+            base.map(|b| &b.frequency),
+            &local.frequency,
+            &remote.frequency,
+            fmt_str,
+            conflicts,
+        ),
+        days_of_week: merge_field(
+            k,
+            id,
+            label,
+            "days_of_week",
+            base.map(|b| &b.days_of_week),
+            &local.days_of_week,
+            &remote.days_of_week,
+            fmt_i32_vec,
+            conflicts,
+        ),
+        day_of_month: merge_field(
+            k,
+            id,
+            label,
+            "day_of_month",
+            base.map(|b| &b.day_of_month),
+            &local.day_of_month,
+            &remote.day_of_month,
+            |v| v.map(|n| n.to_string()),
+            conflicts,
+        ),
+        yearly_dates: merge_field(
+            k,
+            id,
+            label,
+            "yearly_dates",
+            base.map(|b| &b.yearly_dates),
+            &local.yearly_dates,
+            &remote.yearly_dates,
+            fmt_vec_str,
+            conflicts,
+        ),
+        enabled: merge_field(
+            k,
+            id,
+            label,
+            "enabled",
+            base.map(|b| &b.enabled),
+            &local.enabled,
+            &remote.enabled,
+            fmt_bool,
+            conflicts,
+        ),
+        last_generated_date,
+        sort_order: merge_order(base.map(|b| b.sort_order), local.sort_order, remote.sort_order),
+        created_at: local.created_at.min(remote.created_at),
     }
 }
 
@@ -888,6 +1095,22 @@ fn enforce_integrity(snapshot: &mut SyncSnapshot) {
                 _ => false,
             }
     });
+
+    let category_ids: HashSet<String> = snapshot.today_categories.iter().map(|c| c.id.clone()).collect();
+    let routine_ids: HashSet<String> = snapshot.routines.iter().map(|r| r.id.clone()).collect();
+    for routine in &mut snapshot.routines {
+        if routine.category_id.as_ref().is_some_and(|id| !category_ids.contains(id)) {
+            routine.category_id = None;
+        }
+    }
+    for task in &mut snapshot.personal_tasks {
+        if task.category_id.as_ref().is_some_and(|id| !category_ids.contains(id)) {
+            task.category_id = None;
+        }
+        if task.routine_id.as_ref().is_some_and(|id| !routine_ids.contains(id)) {
+            task.routine_id = None;
+        }
+    }
     snapshot.history.retain(|h| task_ids.contains(&h.task_id));
 }
 
@@ -969,6 +1192,24 @@ fn apply_delete_vs_edit(
             out.personal_tasks.retain(|e| &e.id != id);
             if let Some(item) = source.personal_tasks.iter().find(|e| &e.id == id) {
                 out.personal_tasks.push(item.clone());
+                out.tombstones.remove(&t_key);
+            } else {
+                out.tombstones.insert(t_key, now);
+            }
+        }
+        ConflictEntityKind::TodayCategory => {
+            out.today_categories.retain(|e| &e.id != id);
+            if let Some(item) = source.today_categories.iter().find(|e| &e.id == id) {
+                out.today_categories.push(item.clone());
+                out.tombstones.remove(&t_key);
+            } else {
+                out.tombstones.insert(t_key, now);
+            }
+        }
+        ConflictEntityKind::Routine => {
+            out.routines.retain(|e| &e.id != id);
+            if let Some(item) = source.routines.iter().find(|e| &e.id == id) {
+                out.routines.push(item.clone());
                 out.tombstones.remove(&t_key);
             } else {
                 out.tombstones.insert(t_key, now);
@@ -1212,6 +1453,8 @@ fn apply_field_conflict(
                             "notes" => target.notes = s.notes.clone(),
                             "scheduled_date" => target.scheduled_date = s.scheduled_date.clone(),
                             "priority" => target.priority = s.priority.clone(),
+                            "category_id" => target.category_id = s.category_id.clone(),
+                            "routine_id" => target.routine_id = s.routine_id.clone(),
                             "completed_at" => target.completed_at = s.completed_at,
                             _ => {}
                         }
@@ -1225,6 +1468,71 @@ fn apply_field_conflict(
                     _ => {
                         return Err(SyncError::InvalidResolution(format!(
                             "custom value not supported for personal_task.{field}"
+                        )));
+                    }
+                },
+            }
+        }
+        ConflictEntityKind::TodayCategory => {
+            let Some(target) = out.today_categories.iter_mut().find(|e| &e.id == id) else { return Ok(()) };
+            match choice {
+                ConflictChoice::UseLocal | ConflictChoice::UseRemote => {
+                    let src = if matches!(choice, ConflictChoice::UseLocal) {
+                        local.today_categories.iter().find(|e| &e.id == id)
+                    } else {
+                        remote.today_categories.iter().find(|e| &e.id == id)
+                    };
+                    if let Some(s) = src {
+                        match field {
+                            "name" => target.name = s.name.clone(),
+                            "color" => target.color = s.color.clone(),
+                            _ => {}
+                        }
+                    }
+                }
+                ConflictChoice::UseCustom(custom) => match field {
+                    "name" => target.name = custom.clone(),
+                    "color" => target.color = custom.clone(),
+                    _ => {
+                        return Err(SyncError::InvalidResolution(format!(
+                            "custom value not supported for today_category.{field}"
+                        )));
+                    }
+                },
+            }
+        }
+        ConflictEntityKind::Routine => {
+            let Some(target) = out.routines.iter_mut().find(|e| &e.id == id) else { return Ok(()) };
+            match choice {
+                ConflictChoice::UseLocal | ConflictChoice::UseRemote => {
+                    let src = if matches!(choice, ConflictChoice::UseLocal) {
+                        local.routines.iter().find(|e| &e.id == id)
+                    } else {
+                        remote.routines.iter().find(|e| &e.id == id)
+                    };
+                    if let Some(s) = src {
+                        match field {
+                            "title" => target.title = s.title.clone(),
+                            "notes" => target.notes = s.notes.clone(),
+                            "priority" => target.priority = s.priority.clone(),
+                            "category_id" => target.category_id = s.category_id.clone(),
+                            "frequency" => target.frequency = s.frequency.clone(),
+                            "days_of_week" => target.days_of_week = s.days_of_week.clone(),
+                            "day_of_month" => target.day_of_month = s.day_of_month,
+                            "yearly_dates" => target.yearly_dates = s.yearly_dates.clone(),
+                            "enabled" => target.enabled = s.enabled,
+                            _ => {}
+                        }
+                    }
+                }
+                ConflictChoice::UseCustom(custom) => match field {
+                    "title" => target.title = custom.clone(),
+                    "notes" => target.notes = custom.clone(),
+                    "priority" => target.priority = custom.clone(),
+                    "frequency" => target.frequency = custom.clone(),
+                    _ => {
+                        return Err(SyncError::InvalidResolution(format!(
+                            "custom value not supported for routine.{field}"
                         )));
                     }
                 },

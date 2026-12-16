@@ -8,7 +8,8 @@ use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS,
-    PersonalTask, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    PersonalTask, Pin, PinKind, Project, Routine, TaskChange, TaskItem, TaskLabel, TaskStatus, TodayCategory,
+    suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -36,6 +37,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     add_connector_state,
     add_today_and_sync,
     add_personal_tasks,
+    add_routines_and_today_categories,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -412,6 +414,41 @@ fn add_personal_tasks(conn: &Connection) -> Result<(), CoreError> {
             completed_at   INTEGER
         );
         CREATE INDEX personal_task_by_date ON personal_task (scheduled_date, sort_order);
+        ",
+    )?;
+    Ok(())
+}
+
+/// Today task categories and recurring routines that automatically generate Today tasks.
+fn add_routines_and_today_categories(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE today_category (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            color      TEXT NOT NULL DEFAULT 'blue',
+            sort_order INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE routine (
+            id                  TEXT PRIMARY KEY,
+            title               TEXT NOT NULL,
+            notes               TEXT NOT NULL DEFAULT '',
+            priority            TEXT NOT NULL DEFAULT 'none',
+            category_id         TEXT REFERENCES today_category(id) ON DELETE SET NULL,
+            frequency           TEXT NOT NULL DEFAULT 'weekly',
+            days_of_week        TEXT NOT NULL DEFAULT '[]',
+            day_of_month        INTEGER,
+            yearly_dates        TEXT NOT NULL DEFAULT '[]',
+            enabled             INTEGER NOT NULL DEFAULT 1,
+            last_generated_date TEXT,
+            sort_order          INTEGER NOT NULL,
+            created_at          INTEGER NOT NULL
+        );
+
+        ALTER TABLE personal_task ADD COLUMN category_id TEXT REFERENCES today_category(id) ON DELETE SET NULL;
+        ALTER TABLE personal_task ADD COLUMN routine_id TEXT REFERENCES routine(id) ON DELETE SET NULL;
         ",
     )?;
     Ok(())
@@ -1564,7 +1601,8 @@ pub(crate) fn clear_all_sync_meta(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-const PERSONAL_TASK_COLUMNS: &str = "id, title, notes, scheduled_date, priority, sort_order, created_at, completed_at";
+const PERSONAL_TASK_COLUMNS: &str =
+    "id, title, notes, scheduled_date, priority, category_id, routine_id, sort_order, created_at, completed_at";
 
 fn personal_task_from_row(row: &Row) -> rusqlite::Result<PersonalTask> {
     Ok(PersonalTask {
@@ -1573,9 +1611,11 @@ fn personal_task_from_row(row: &Row) -> rusqlite::Result<PersonalTask> {
         notes: row.get(2)?,
         scheduled_date: row.get(3)?,
         priority: row.get(4)?,
-        sort_order: row.get(5)?,
-        created_at: row.get(6)?,
-        completed_at: row.get(7)?,
+        category_id: row.get(5)?,
+        routine_id: row.get(6)?,
+        sort_order: row.get(7)?,
+        created_at: row.get(8)?,
+        completed_at: row.get(9)?,
     })
 }
 
@@ -1601,12 +1641,12 @@ pub(crate) fn next_personal_task_order(conn: &Connection, scheduled_date: &str) 
 
 pub(crate) fn upsert_personal_task(conn: &Connection, task: &PersonalTask) -> Result<(), CoreError> {
     conn.prepare_cached(
-        "INSERT INTO personal_task (id, title, notes, scheduled_date, priority, sort_order, created_at, completed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO personal_task (id, title, notes, scheduled_date, priority, category_id, routine_id, sort_order, created_at, completed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET
              title = excluded.title, notes = excluded.notes, scheduled_date = excluded.scheduled_date,
-             priority = excluded.priority, sort_order = excluded.sort_order,
-             created_at = excluded.created_at, completed_at = excluded.completed_at",
+             priority = excluded.priority, category_id = excluded.category_id, routine_id = excluded.routine_id,
+             sort_order = excluded.sort_order, created_at = excluded.created_at, completed_at = excluded.completed_at",
     )?
     .execute(params![
         task.id,
@@ -1614,9 +1654,122 @@ pub(crate) fn upsert_personal_task(conn: &Connection, task: &PersonalTask) -> Re
         task.notes,
         task.scheduled_date,
         task.priority,
+        task.category_id,
+        task.routine_id,
         task.sort_order,
         task.created_at,
         task.completed_at
+    ])?;
+    Ok(())
+}
+
+const TODAY_CATEGORY_COLUMNS: &str = "id, name, color, sort_order, created_at";
+
+fn today_category_from_row(row: &Row) -> rusqlite::Result<TodayCategory> {
+    Ok(TodayCategory {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        color: row.get(2)?,
+        sort_order: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+pub(crate) fn all_today_categories(conn: &Connection) -> Result<Vec<TodayCategory>, CoreError> {
+    let sql = format!("SELECT {TODAY_CATEGORY_COLUMNS} FROM today_category ORDER BY sort_order ASC, created_at ASC");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], today_category_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn today_category(conn: &Connection, id: &str) -> Result<TodayCategory, CoreError> {
+    let sql = format!("SELECT {TODAY_CATEGORY_COLUMNS} FROM today_category WHERE id = ?1");
+    conn.query_row(&sql, [id], today_category_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn next_today_category_order(conn: &Connection) -> Result<i64, CoreError> {
+    Ok(conn.query_row("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM today_category", [], |row| row.get(0))?)
+}
+
+pub(crate) fn upsert_today_category(conn: &Connection, cat: &TodayCategory) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO today_category (id, name, color, sort_order, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET
+             name = excluded.name, color = excluded.color,
+             sort_order = excluded.sort_order, created_at = excluded.created_at",
+    )?
+    .execute(params![cat.id, cat.name, cat.color, cat.sort_order, cat.created_at])?;
+    Ok(())
+}
+
+const ROUTINE_COLUMNS: &str = "id, title, notes, priority, category_id, frequency, days_of_week, day_of_month, yearly_dates, enabled, last_generated_date, sort_order, created_at";
+
+fn routine_from_row(row: &Row) -> rusqlite::Result<Routine> {
+    let days_json: String = row.get(6)?;
+    let yearly_json: String = row.get(8)?;
+    let enabled_int: i64 = row.get(9)?;
+    Ok(Routine {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        notes: row.get(2)?,
+        priority: row.get(3)?,
+        category_id: row.get(4)?,
+        frequency: row.get(5)?,
+        days_of_week: serde_json::from_str(&days_json).unwrap_or_default(),
+        day_of_month: row.get(7)?,
+        yearly_dates: serde_json::from_str(&yearly_json).unwrap_or_default(),
+        enabled: enabled_int != 0,
+        last_generated_date: row.get(10)?,
+        sort_order: row.get(11)?,
+        created_at: row.get(12)?,
+    })
+}
+
+pub(crate) fn all_routines(conn: &Connection) -> Result<Vec<Routine>, CoreError> {
+    let sql = format!("SELECT {ROUTINE_COLUMNS} FROM routine ORDER BY sort_order ASC, created_at ASC");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], routine_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn routine(conn: &Connection, id: &str) -> Result<Routine, CoreError> {
+    let sql = format!("SELECT {ROUTINE_COLUMNS} FROM routine WHERE id = ?1");
+    conn.query_row(&sql, [id], routine_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn next_routine_order(conn: &Connection) -> Result<i64, CoreError> {
+    Ok(conn.query_row("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM routine", [], |row| row.get(0))?)
+}
+
+pub(crate) fn upsert_routine(conn: &Connection, routine: &Routine) -> Result<(), CoreError> {
+    let days_json = serde_json::to_string(&routine.days_of_week).unwrap_or_else(|_| "[]".to_string());
+    let yearly_json = serde_json::to_string(&routine.yearly_dates).unwrap_or_else(|_| "[]".to_string());
+    conn.prepare_cached(
+        "INSERT INTO routine (id, title, notes, priority, category_id, frequency, days_of_week, day_of_month, yearly_dates, enabled, last_generated_date, sort_order, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT (id) DO UPDATE SET
+             title = excluded.title, notes = excluded.notes, priority = excluded.priority,
+             category_id = excluded.category_id, frequency = excluded.frequency,
+             days_of_week = excluded.days_of_week, day_of_month = excluded.day_of_month,
+             yearly_dates = excluded.yearly_dates, enabled = excluded.enabled,
+             last_generated_date = excluded.last_generated_date,
+             sort_order = excluded.sort_order, created_at = excluded.created_at",
+    )?
+    .execute(params![
+        routine.id,
+        routine.title,
+        routine.notes,
+        routine.priority,
+        routine.category_id,
+        routine.frequency,
+        days_json,
+        routine.day_of_month,
+        yearly_json,
+        i64::from(routine.enabled),
+        routine.last_generated_date,
+        routine.sort_order,
+        routine.created_at,
     ])?;
     Ok(())
 }

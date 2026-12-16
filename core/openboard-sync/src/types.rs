@@ -25,6 +25,10 @@ pub struct SyncSnapshot {
     #[serde(default)]
     pub personal_tasks: Vec<SyncPersonalTask>,
     #[serde(default)]
+    pub today_categories: Vec<SyncTodayCategory>,
+    #[serde(default)]
+    pub routines: Vec<SyncRoutine>,
+    #[serde(default)]
     pub pins: Vec<SyncPin>,
     #[serde(default)]
     pub history: Vec<SyncTaskChange>,
@@ -46,6 +50,8 @@ impl SyncSnapshot {
             modules: Vec::new(),
             tasks: Vec::new(),
             personal_tasks: Vec::new(),
+            today_categories: Vec::new(),
+            routines: Vec::new(),
             pins: Vec::new(),
             history: Vec::new(),
             tombstones: BTreeMap::new(),
@@ -65,6 +71,14 @@ impl SyncSnapshot {
         }
         self.tasks.sort_by(|a, b| a.id.cmp(&b.id));
         self.personal_tasks.sort_by(|a, b| a.id.cmp(&b.id));
+        self.today_categories.sort_by(|a, b| a.id.cmp(&b.id));
+        for routine in &mut self.routines {
+            routine.days_of_week.sort();
+            routine.days_of_week.dedup();
+            routine.yearly_dates.sort();
+            routine.yearly_dates.dedup();
+        }
+        self.routines.sort_by(|a, b| a.id.cmp(&b.id));
         self.pins.sort_by(|a, b| a.id.cmp(&b.id));
         self.history.sort_by(|a, b| {
             a.at.cmp(&b.at)
@@ -200,10 +214,62 @@ pub struct SyncPersonalTask {
     pub scheduled_date: String,
     #[serde(default = "default_priority")]
     pub priority: String,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub routine_id: Option<String>,
     pub sort_order: i64,
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncTodayCategory {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_category_color")]
+    pub color: String,
+    pub sort_order: i64,
+    pub created_at: i64,
+}
+
+fn default_category_color() -> String {
+    "blue".to_string()
+}
+
+fn default_frequency() -> String {
+    "weekly".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncRoutine {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default = "default_priority")]
+    pub priority: String,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default = "default_frequency")]
+    pub frequency: String,
+    #[serde(default)]
+    pub days_of_week: Vec<i32>,
+    #[serde(default)]
+    pub day_of_month: Option<i32>,
+    #[serde(default)]
+    pub yearly_dates: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub last_generated_date: Option<String>,
+    pub sort_order: i64,
+    pub created_at: i64,
 }
 
 fn default_priority() -> String {
@@ -240,6 +306,8 @@ pub enum ConflictEntityKind {
     Module,
     Task,
     PersonalTask,
+    TodayCategory,
+    Routine,
     Pin,
 }
 
@@ -253,6 +321,8 @@ impl ConflictEntityKind {
             Self::Module => "module",
             Self::Task => "task",
             Self::PersonalTask => "personal_task",
+            Self::TodayCategory => "today_category",
+            Self::Routine => "routine",
             Self::Pin => "pin",
         }
     }

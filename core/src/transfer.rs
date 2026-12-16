@@ -7,8 +7,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS,
-    PersonalTask, Pin, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key,
-    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    PersonalTask, Pin, Project, Routine, TaskChange, TaskItem, TaskLabel, TaskStatus, TodayCategory, normalize_agent,
+    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -16,11 +16,11 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
 /// version 13 History outcomes and outside links, version 14 Today ("My Day") date,
-/// version 15 standalone personal tasks.
+/// version 15 standalone personal tasks, version 16 Today categories and routines.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +54,10 @@ struct ExportFile {
     tasks: Vec<TaskItem>,
     #[serde(default)]
     personal_tasks: Vec<PersonalTask>,
+    #[serde(default)]
+    today_categories: Vec<TodayCategory>,
+    #[serde(default)]
+    routines: Vec<Routine>,
     #[serde(default)]
     pins: Vec<Pin>,
     #[serde(default)]
@@ -108,6 +112,8 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         modules: db::modules(connection, only)?,
         tasks: exported_tasks,
         personal_tasks: if only.is_none() { db::all_personal_tasks(connection)? } else { Vec::new() },
+        today_categories: if only.is_none() { db::all_today_categories(connection)? } else { Vec::new() },
+        routines: if only.is_none() { db::all_routines(connection)? } else { Vec::new() },
         pins: db::pins(connection, only)?,
         history,
         links,
@@ -168,7 +174,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
-            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM personal_task; DELETE FROM label; \
+            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM personal_task; DELETE FROM routine; DELETE FROM today_category; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -306,6 +312,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         if !clash && !link.outside_id.trim().is_empty() && db::task(&transaction, &link.task_id).is_ok() {
             db::upsert_outside_link(&transaction, &link)?;
         }
+    }
+    for category in &file.today_categories {
+        db::upsert_today_category(&transaction, category)?;
+    }
+    for routine in &file.routines {
+        db::upsert_routine(&transaction, routine)?;
     }
     for task in &file.personal_tasks {
         db::upsert_personal_task(&transaction, task)?;

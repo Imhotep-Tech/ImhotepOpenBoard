@@ -103,6 +103,8 @@ mod tests {
             notes: String::new(),
             scheduled_date: date.to_string(),
             priority: "none".to_string(),
+            category_id: None,
+            routine_id: None,
             sort_order: 0,
             created_at: 1_700_000_000_000,
             completed_at: None,

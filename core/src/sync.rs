@@ -2,16 +2,17 @@
 use openboard_sync::DEFAULT_PBKDF2_ITERATIONS;
 use openboard_sync::{
     ConflictChoice, ConflictEntityKind, ConflictKind, ConflictResolution, SNAPSHOT_FORMAT, SNAPSHOT_VERSION,
-    SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject, SyncSnapshot,
-    SyncTask, SyncTaskChange, apply_resolutions, decrypt_snapshot, encrypt_snapshot_with_iterations, merge_snapshots,
+    SyncConflict, SyncCycle, SyncLabel, SyncLane, SyncModule, SyncPersonalTask, SyncPin, SyncProject, SyncRoutine,
+    SyncSnapshot, SyncTask, SyncTaskChange, SyncTodayCategory, apply_resolutions, decrypt_snapshot,
+    encrypt_snapshot_with_iterations, merge_snapshots,
 };
 use rusqlite::Connection;
 
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, PersonalTask, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, ThemeMode,
+    AgentSession, Cycle, Lane, Module, PersonalTask, Pin, PinKind, Priority, Project, Routine, RoutineFrequency,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode, TodayCategory,
 };
 
 const META_BASE_SNAPSHOT: &str = "base_snapshot";
@@ -30,6 +31,8 @@ pub enum SyncConflictEntityKind {
     Module,
     Task,
     PersonalTask,
+    TodayCategory,
+    Routine,
     Pin,
 }
 
@@ -174,9 +177,39 @@ pub(crate) fn snapshot_from_db(conn: &Connection) -> Result<SyncSnapshot, CoreEr
             notes: t.notes,
             scheduled_date: t.scheduled_date,
             priority: priority_to_str(t.priority).to_string(),
+            category_id: t.category_id,
+            routine_id: t.routine_id,
             sort_order: t.sort_order,
             created_at: t.created_at,
             completed_at: t.completed_at,
+        })
+        .collect();
+    let today_categories = db::all_today_categories(conn)?
+        .into_iter()
+        .map(|c| SyncTodayCategory {
+            id: c.id,
+            name: c.name,
+            color: c.color,
+            sort_order: c.sort_order,
+            created_at: c.created_at,
+        })
+        .collect();
+    let routines = db::all_routines(conn)?
+        .into_iter()
+        .map(|r| SyncRoutine {
+            id: r.id,
+            title: r.title,
+            notes: r.notes,
+            priority: priority_to_str(r.priority).to_string(),
+            category_id: r.category_id,
+            frequency: r.frequency.as_str().to_string(),
+            days_of_week: r.days_of_week,
+            day_of_month: r.day_of_month,
+            yearly_dates: r.yearly_dates,
+            enabled: r.enabled,
+            last_generated_date: r.last_generated_date,
+            sort_order: r.sort_order,
+            created_at: r.created_at,
         })
         .collect();
     let pins = db::pins(conn, None)?
@@ -212,6 +245,8 @@ pub(crate) fn snapshot_from_db(conn: &Connection) -> Result<SyncSnapshot, CoreEr
         modules,
         tasks,
         personal_tasks,
+        today_categories,
+        routines,
         pins,
         history,
         tombstones,
@@ -224,7 +259,7 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
     let transaction = conn.transaction()?;
     transaction.execute_batch(
         "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task_label; DELETE FROM task;
-         DELETE FROM personal_task;
+         DELETE FROM personal_task; DELETE FROM routine; DELETE FROM today_category;
          DELETE FROM label; DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
     )?;
 
@@ -326,6 +361,36 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
         db::sync_next_number(&transaction, &p.id)?;
     }
 
+    for c in &snap.today_categories {
+        let cat = TodayCategory {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            color: c.color.clone(),
+            sort_order: c.sort_order,
+            created_at: c.created_at,
+        };
+        db::upsert_today_category(&transaction, &cat)?;
+    }
+
+    for r in &snap.routines {
+        let routine = Routine {
+            id: r.id.clone(),
+            title: r.title.clone(),
+            notes: r.notes.clone(),
+            priority: parse_priority(&r.priority),
+            category_id: r.category_id.clone(),
+            frequency: RoutineFrequency::parse(&r.frequency).unwrap_or(RoutineFrequency::Weekly),
+            days_of_week: r.days_of_week.clone(),
+            day_of_month: r.day_of_month,
+            yearly_dates: r.yearly_dates.clone(),
+            enabled: r.enabled,
+            last_generated_date: r.last_generated_date.clone(),
+            sort_order: r.sort_order,
+            created_at: r.created_at,
+        };
+        db::upsert_routine(&transaction, &routine)?;
+    }
+
     for t in &snap.personal_tasks {
         let task = PersonalTask {
             id: t.id.clone(),
@@ -333,6 +398,8 @@ pub(crate) fn apply_snapshot_to_db(conn: &mut Connection, snap: &SyncSnapshot) -
             notes: t.notes.clone(),
             scheduled_date: t.scheduled_date.clone(),
             priority: parse_priority(&t.priority),
+            category_id: t.category_id.clone(),
+            routine_id: t.routine_id.clone(),
             sort_order: t.sort_order,
             created_at: t.created_at,
             completed_at: t.completed_at,
@@ -547,6 +614,8 @@ fn to_conflict_record(c: SyncConflict) -> SyncConflictRecord {
             ConflictEntityKind::Module => SyncConflictEntityKind::Module,
             ConflictEntityKind::Task => SyncConflictEntityKind::Task,
             ConflictEntityKind::PersonalTask => SyncConflictEntityKind::PersonalTask,
+            ConflictEntityKind::TodayCategory => SyncConflictEntityKind::TodayCategory,
+            ConflictEntityKind::Routine => SyncConflictEntityKind::Routine,
             ConflictEntityKind::Pin => SyncConflictEntityKind::Pin,
         },
         entity_id: c.entity_id,
