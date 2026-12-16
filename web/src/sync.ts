@@ -390,6 +390,25 @@ export async function resolveSyncConflicts(
   }
 }
 
+export async function reconcileConcurrentSnapshot(
+  baseAtSyncStart: SyncSnapshot,
+  currentLocal: SyncSnapshot,
+  syncedSnapshot: SyncSnapshot,
+): Promise<{ snapshot: SyncSnapshot; hasConflicts: boolean }> {
+  await ensureWasm();
+  const mergeResult = JSON.parse(
+    merge_snapshots_json(
+      JSON.stringify(normalizeSnapshot(baseAtSyncStart)),
+      JSON.stringify(normalizeSnapshot(currentLocal)),
+      JSON.stringify(normalizeSnapshot(syncedSnapshot)),
+    ),
+  ) as MergeResult;
+  if (mergeResult.conflicts.length > 0) {
+    return { snapshot: currentLocal, hasConflicts: true };
+  }
+  return { snapshot: normalizeSnapshot(mergeResult.merged), hasConflicts: false };
+}
+
 export function resetSyncMetadata(meta: SyncMeta): SyncMeta {
   return {
     ...meta,

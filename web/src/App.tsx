@@ -34,6 +34,7 @@ import {
   getTodayProjectTasks,
   partitionPersonalTasks,
   setProjectTaskToday,
+  snapshotsEqualIgnoringTimestamp,
   togglePersonalTaskCompleted,
   toggleProjectTaskDone,
   updatePersonalTask,
@@ -43,6 +44,7 @@ import {
 } from './store';
 import {
   isSyncConfigured,
+  reconcileConcurrentSnapshot,
   resetSyncMetadata,
   resolveSyncConflicts,
   runSyncNow,
@@ -88,6 +90,7 @@ export function App() {
   const snapshotRef = useRef(snapshot);
   const metaRef = useRef(meta);
   const syncingRef = useRef(false);
+  const pendingSyncRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
 
   snapshotRef.current = snapshot;
@@ -134,7 +137,10 @@ export function App() {
 
   const triggerSync = useCallback(
     async (silent = false) => {
-      if (syncingRef.current) return;
+      if (syncingRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
       const curMeta = metaRef.current;
       if (!isSyncConfigured(curMeta.config)) {
         if (!silent) {
@@ -150,12 +156,27 @@ export function App() {
       syncingRef.current = true;
       setIsSyncing(true);
       setSyncError(null);
+      const localAtStart = snapshotRef.current;
 
       try {
-        const outcome = await runSyncNow(snapshotRef.current, curMeta);
-        setSnapshot(outcome.snapshot);
+        const outcome = await runSyncNow(localAtStart, curMeta);
+        let finalSnapshot = outcome.snapshot;
+        if (!snapshotsEqualIgnoringTimestamp(localAtStart, snapshotRef.current)) {
+          pendingSyncRef.current = true;
+          if (outcome.status === 'synced') {
+            const reconciled = await reconcileConcurrentSnapshot(
+              localAtStart,
+              snapshotRef.current,
+              outcome.snapshot,
+            );
+            finalSnapshot = reconciled.snapshot;
+          } else {
+            finalSnapshot = snapshotRef.current;
+          }
+        }
+        setSnapshot(finalSnapshot);
         setMeta(outcome.meta);
-        await Promise.all([saveSnapshot(outcome.snapshot), saveSyncMeta(outcome.meta)]);
+        await Promise.all([saveSnapshot(finalSnapshot), saveSyncMeta(outcome.meta)]);
 
         if (outcome.status === 'conflicts') {
           setShowConflicts(true);
@@ -179,14 +200,17 @@ export function App() {
           if (created.length > 0) {
             setSnapshot(withRoutines);
             void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
-            // Schedule a push for newly generated routine tasks.
-            window.setTimeout(() => {
-              const m = metaRef.current;
-              if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
-                void triggerSync(true);
-              }
-            }, 1500);
+            pendingSyncRef.current = true;
           }
+        }
+        if (pendingSyncRef.current) {
+          pendingSyncRef.current = false;
+          window.setTimeout(() => {
+            const m = metaRef.current;
+            if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
+              void triggerSync(true);
+            }
+          }, 350);
         }
       }
     },
@@ -311,14 +335,17 @@ export function App() {
           if (created.length > 0) {
             setSnapshot(withRoutines);
             void saveSnapshot(withRoutines).catch((err) => console.error('Failed to save snapshot', err));
-            // Schedule a push for newly generated routine tasks.
-            window.setTimeout(() => {
-              const m = metaRef.current;
-              if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
-                void triggerSync(true);
-              }
-            }, 1500);
+            pendingSyncRef.current = true;
           }
+        }
+        if (pendingSyncRef.current) {
+          pendingSyncRef.current = false;
+          window.setTimeout(() => {
+            const m = metaRef.current;
+            if (m.config.autoSync && isSyncConfigured(m.config) && m.pending_conflicts.length === 0) {
+              void triggerSync(true);
+            }
+          }, 350);
         }
       }
     },

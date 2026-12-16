@@ -21,6 +21,7 @@ const META_LAST_SYNCED_AT: &str = "last_synced_at";
 const META_PENDING_REMOTE_SNAPSHOT: &str = "pending_remote_snapshot";
 const META_PENDING_REMOTE_SHA: &str = "pending_remote_sha";
 const META_PENDING_CONFLICTS: &str = "pending_conflicts";
+const META_PENDING_PUSH_SNAPSHOT: &str = "pending_push_snapshot";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncConflictEntityKind {
@@ -462,7 +463,9 @@ const SYNC_PBKDF2_ITERATIONS: u32 = 1_000;
 
 pub(crate) fn export_encrypted(conn: &Connection, passphrase: &str) -> Result<String, CoreError> {
     let snap = snapshot_from_db(conn)?;
-    Ok(encrypt_snapshot_with_iterations(&snap, passphrase, SYNC_PBKDF2_ITERATIONS)?)
+    let payload = encrypt_snapshot_with_iterations(&snap, passphrase, SYNC_PBKDF2_ITERATIONS)?;
+    save_snapshot_meta(conn, META_PENDING_PUSH_SNAPSHOT, &snap)?;
+    Ok(payload)
 }
 
 pub(crate) fn merge_remote(
@@ -500,6 +503,7 @@ pub(crate) fn merge_remote(
     if !needs_push {
         // Remote already matches merged state; update base & sha immediately.
         save_snapshot_meta(conn, META_BASE_SNAPSHOT, &result.merged)?;
+        db::delete_sync_meta(conn, META_PENDING_PUSH_SNAPSHOT)?;
         db::set_sync_meta(conn, META_LAST_REMOTE_SHA, remote_sha)?;
         db::set_sync_meta(conn, META_LAST_SYNCED_AT, &db::now_millis().to_string())?;
         return Ok(SyncMergeOutcome {
@@ -511,6 +515,7 @@ pub(crate) fn merge_remote(
     }
 
     let payload = encrypt_snapshot_with_iterations(&result.merged, passphrase, SYNC_PBKDF2_ITERATIONS)?;
+    save_snapshot_meta(conn, META_PENDING_PUSH_SNAPSHOT, &result.merged)?;
     Ok(SyncMergeOutcome {
         has_conflicts: false,
         conflicts: Vec::new(),
@@ -554,12 +559,18 @@ pub(crate) fn resolve_conflicts(
     let resolved = apply_resolutions(&merge_result.merged, &local, &remote, &merge_result.conflicts, &mapped)?;
     apply_snapshot_to_db(conn, &resolved)?;
     clear_pending(conn)?;
-    Ok(encrypt_snapshot_with_iterations(&resolved, passphrase, SYNC_PBKDF2_ITERATIONS)?)
+    let payload = encrypt_snapshot_with_iterations(&resolved, passphrase, SYNC_PBKDF2_ITERATIONS)?;
+    save_snapshot_meta(conn, META_PENDING_PUSH_SNAPSHOT, &resolved)?;
+    Ok(payload)
 }
 
 pub(crate) fn mark_pushed(conn: &Connection, new_remote_sha: &str) -> Result<(), CoreError> {
-    let snap = snapshot_from_db(conn)?;
-    save_snapshot_meta(conn, META_BASE_SNAPSHOT, &snap)?;
+    let pushed_snap = match load_snapshot_meta(conn, META_PENDING_PUSH_SNAPSHOT)? {
+        Some(snap) => snap,
+        None => snapshot_from_db(conn)?,
+    };
+    save_snapshot_meta(conn, META_BASE_SNAPSHOT, &pushed_snap)?;
+    db::delete_sync_meta(conn, META_PENDING_PUSH_SNAPSHOT)?;
     db::set_sync_meta(conn, META_LAST_REMOTE_SHA, new_remote_sha)?;
     db::set_sync_meta(conn, META_LAST_SYNCED_AT, &db::now_millis().to_string())?;
     clear_pending(conn)?;
@@ -598,6 +609,8 @@ fn snapshots_equal_ignoring_timestamp(a: &SyncSnapshot, b: &SyncSnapshot) -> boo
         && a.modules == b.modules
         && a.tasks == b.tasks
         && a.personal_tasks == b.personal_tasks
+        && a.today_categories == b.today_categories
+        && a.routines == b.routines
         && a.pins == b.pins
         && a.history == b.history
         && a.tombstones == b.tombstones

@@ -3206,6 +3206,118 @@ mod tests {
     }
 
     #[test]
+    fn items_added_while_push_is_in_flight_are_preserved_and_pushed() {
+        let mac = store();
+        let pass = "in-flight-secret".to_string();
+
+        // 1. Initial sync with one project and one task.
+        let project = mac.create_project("Work".into()).unwrap();
+        let todo = lane(&mac, &project, TaskStatus::Todo);
+        mac.create_task(todo.id.clone(), "Initial task".into(), false).unwrap();
+
+        let _blob_1 = mac.sync_export_encrypted(pass.clone()).unwrap();
+        mac.sync_mark_pushed("sha-1".into()).unwrap();
+        assert!(!mac.sync_status().unwrap().local_dirty);
+
+        // 2. Make a local edit and prepare push payload (simulates PUT in flight).
+        mac.create_personal_task("Morning coffee".into(), "2026-12-16".into(), "".into(), Priority::NoPriority, None)
+            .unwrap();
+        let blob_2 = mac.sync_export_encrypted(pass.clone()).unwrap();
+
+        // 3. While PUT of blob_2 is in flight, user adds another item locally!
+        let added_during_sync = mac
+            .create_personal_task("Added during sync".into(), "2026-12-16".into(), "".into(), Priority::High, None)
+            .unwrap();
+        let added_task = mac.create_task(todo.id.clone(), "Project task during sync".into(), false).unwrap();
+
+        // 4. PUT of blob_2 completes and mark_pushed is called.
+        mac.sync_mark_pushed("sha-2".into()).unwrap();
+
+        // Local must STILL be dirty because the two items added during sync were not in blob_2.
+        assert!(mac.sync_status().unwrap().local_dirty);
+        assert!(mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(mac.tasks(project.id.clone()).unwrap().iter().any(|t| t.id == added_task.id));
+
+        // 5. Subsequent merge against remote (blob_2) must NOT delete the items added during sync!
+        let merge_outcome = mac.sync_merge_remote(blob_2, "sha-2".into(), pass.clone()).unwrap();
+        assert!(!merge_outcome.has_conflicts);
+        assert!(merge_outcome.needs_push);
+        assert!(mac.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(mac.tasks(project.id.clone()).unwrap().iter().any(|t| t.id == added_task.id));
+
+        // 6. Push the follow-up payload and verify another device receives everything.
+        let blob_3 = merge_outcome.encrypted_payload.unwrap();
+        mac.sync_mark_pushed("sha-3".into()).unwrap();
+        assert!(!mac.sync_status().unwrap().local_dirty);
+
+        let phone = store();
+        phone.sync_merge_remote(blob_3, "sha-3".into(), pass).unwrap();
+        assert!(phone.personal_tasks_for_today("2026-12-16".into()).unwrap().iter().any(|t| t.id == added_during_sync.id));
+        assert!(phone.tasks(project.id).unwrap().iter().any(|t| t.id == added_task.id));
+    }
+
+    #[test]
+    fn today_categories_and_routines_alone_trigger_sync_push_and_pull() {
+        let mac = store();
+        let phone = store();
+        let pass = "cat-routine-secret".to_string();
+
+        // 1. Initial empty sync.
+        let blob_1 = mac.sync_export_encrypted(pass.clone()).unwrap();
+        mac.sync_mark_pushed("sha-1".into()).unwrap();
+        phone.sync_merge_remote(blob_1, "sha-1".into(), pass.clone()).unwrap();
+        assert!(!mac.sync_status().unwrap().local_dirty);
+        assert!(!phone.sync_status().unwrap().local_dirty);
+
+        // 2. Mac creates ONLY a TodayCategory.
+        let cat = mac.create_today_category("Health".into(), "green".into()).unwrap();
+        assert!(mac.sync_status().unwrap().local_dirty);
+        let mac_merge_1 = mac.sync_merge_remote(mac.sync_export_encrypted(pass.clone()).unwrap(), "sha-1".into(), pass.clone());
+        drop(mac_merge_1);
+        let blob_2 = mac.sync_export_encrypted(pass.clone()).unwrap();
+        mac.sync_mark_pushed("sha-2".into()).unwrap();
+        assert!(!mac.sync_status().unwrap().local_dirty);
+
+        // Phone pulls blob_2 and must apply the category to its local DB.
+        let phone_pull_1 = phone.sync_merge_remote(blob_2, "sha-2".into(), pass.clone()).unwrap();
+        assert!(!phone_pull_1.has_conflicts);
+        assert!(!phone_pull_1.needs_push);
+        assert_eq!(phone.all_today_categories().unwrap().len(), 1);
+        assert_eq!(phone.all_today_categories().unwrap()[0].id, cat.id);
+
+        // 3. Phone creates ONLY a Routine.
+        let routine = phone
+            .create_routine(
+                "Stretch".into(),
+                "".into(),
+                Priority::Medium,
+                Some(cat.id),
+                RoutineFrequency::Weekly,
+                vec![1, 3, 5],
+                None,
+                vec![],
+                true,
+            )
+            .unwrap();
+        assert!(phone.sync_status().unwrap().local_dirty);
+
+        // Phone merges against sha-2 -> must report needs_push = true!
+        let blob_2_again = mac.sync_export_encrypted(pass.clone()).unwrap();
+        let phone_merge = phone.sync_merge_remote(blob_2_again, "sha-2".into(), pass.clone()).unwrap();
+        assert!(phone_merge.needs_push);
+        let blob_3 = phone_merge.encrypted_payload.unwrap();
+        phone.sync_mark_pushed("sha-3".into()).unwrap();
+        assert!(!phone.sync_status().unwrap().local_dirty);
+
+        // Mac pulls blob_3 -> must apply the routine to its local DB.
+        let mac_pull = mac.sync_merge_remote(blob_3, "sha-3".into(), pass).unwrap();
+        assert!(!mac_pull.has_conflicts);
+        assert!(!mac_pull.needs_push);
+        assert_eq!(mac.all_routines().unwrap().len(), 1);
+        assert_eq!(mac.all_routines().unwrap()[0].id, routine.id);
+    }
+
+    #[test]
     fn an_agent_claims_a_task_and_others_are_refused() {
         let store = store();
         let project = store.create_project("Website".into()).unwrap();

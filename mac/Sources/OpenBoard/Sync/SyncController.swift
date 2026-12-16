@@ -72,6 +72,7 @@ final class SyncController {
     @ObservationIgnored private var activeSyncTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSyncAfterCurrent = false
     @ObservationIgnored private var lastSyncCompletedAt: Date?
     @ObservationIgnored private var lastKnownETag: String?
     @ObservationIgnored private var activationTask: Task<Void, Never>?
@@ -175,6 +176,10 @@ final class SyncController {
     /// If offline, marks status as offline so local edits continue normally and sync on reconnect.
     func notifyLocalMutation() {
         guard !Launch.isTest, autoSyncEnabled, isConfigured, !hasPendingConflicts else { return }
+        if state.isSyncing {
+            pendingSyncAfterCurrent = true
+            return
+        }
         debounceTask?.cancel()
         guard isOnline else {
             refreshStatus()
@@ -272,6 +277,7 @@ final class SyncController {
             refreshStatus()
             state = .synced
             lastSyncCompletedAt = .now
+            flushPendingSyncIfNeeded()
             return nil
         } catch let error as GitHubSyncError where isOfflineError(error) {
             state = .offline
@@ -286,6 +292,7 @@ final class SyncController {
     func resetSyncState() {
         debounceTask?.cancel()
         activeSyncTask?.cancel()
+        pendingSyncAfterCurrent = false
         lastKnownETag = nil
         try? store.syncResetState()
         pendingConflicts = []
@@ -440,6 +447,7 @@ final class SyncController {
                             self.state = .synced
                             self.lastSyncCompletedAt = .now
                             self.onSyncFinished?()
+                            self.flushPendingSyncIfNeeded()
                         }
                     } catch let error as GitHubSyncError where self.isOfflineError(error) {
                         self.state = .offline
@@ -484,8 +492,20 @@ final class SyncController {
         }
     }
 
+    private func flushPendingSyncIfNeeded() {
+        guard pendingSyncAfterCurrent else { return }
+        pendingSyncAfterCurrent = false
+        guard !Launch.isTest, autoSyncEnabled, isConfigured, isOnline, !hasPendingConflicts else { return }
+        notifyLocalMutation()
+    }
+
     private func startSync(isAutomatic: Bool) {
-        guard !state.isSyncing else { return }
+        guard !state.isSyncing else {
+            if isAutomatic {
+                pendingSyncAfterCurrent = true
+            }
+            return
+        }
         guard isConfigured,
               let token = SyncKeychain.read(.githubPAT),
               let passphrase = SyncKeychain.read(.passphrase) else {
@@ -525,6 +545,7 @@ final class SyncController {
                     self.state = .synced
                     self.lastSyncCompletedAt = .now
                     self.onSyncFinished?()
+                    self.flushPendingSyncIfNeeded()
                 }
             } catch let error as GitHubSyncError where self.isOfflineError(error) {
                 self.state = .offline
