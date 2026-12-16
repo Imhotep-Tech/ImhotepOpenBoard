@@ -33,6 +33,7 @@ then CPU and memory a minute after launch with the window open.
 ImhotepOpenBoard builds on [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard) while keeping its native speed, local SQLite storage, and zero-server philosophy:
 
 - **Today & My Tasks** *(Core ✅, macOS ✅, Web PWA ✅, Android ✅)*: Standalone personal tasks stored in their own `personal_task` table (no project required!) with **Today**, **Tomorrow**, and **Upcoming** tabs plus any-date scheduling (`⌘T`) — future tasks automatically surface in **Today** when their date arrives, and unfinished items carry over with a subtle **"From yesterday"** badge. You can also pull any project task into Today.
+- **Routines & Today Categories** *(Core ✅, macOS ✅, Web PWA ✅, Android ✅)*: Create custom colored **Today categories** and recurring **routines** (**weekly** on selected weekdays, **monthly** on day X, or **yearly** on selected dates) that automatically create Today tasks on their scheduled days with their assigned category. Devices pull latest from GitHub first on open and track `last_generated_date` + deterministic task IDs so routines never duplicate across synced devices.
 - **Zero-Backend End-to-End Encrypted Sync** *(Core ✅, macOS ✅, Web PWA ✅, Android ✅)*: Syncs asynchronously across Mac, Android, and Web through your own **private GitHub repository** (no deployed backend or unified database). All data is encrypted client-side with **PBKDF2-HMAC-SHA256 + AES-256-GCM** (credentials stored in macOS Keychain / Android Keystore / browser IndexedDB) and merged via a **3-way field-level merge engine** (`core/openboard-sync/`, compiled natively and to WASM via `core/openboard-sync-wasm/`) that auto-merges non-overlapping edits and surfaces true conflicts in a side-by-side resolution UI.
 - **Static Offline-First Web PWA** *(Web PWA ✅)*: Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA in `web/` using IndexedDB + `openboard-sync-wasm` (WASM) + direct GitHub Contents API sync.
 - **Native Android App** *(Android ✅)*: Native Kotlin + Jetpack Compose + Material 3 app in `android/` powered by `openboard-core` via UniFFI Kotlin bindings, offline SQLite, Android Keystore, WorkManager background sync, and adaptive Phone + Tablet UI.
@@ -167,7 +168,7 @@ cd ImhotepOpenBoard
 ./build.sh --open
 ```
 
-This builds the Rust core, generates the Swift bindings, builds **ImhotepOpenBoard v1.0.0**, installs it to
+This builds the Rust core, generates the Swift bindings, builds **ImhotepOpenBoard v1.1.0**, installs it to
 `~/Applications/ImhotepOpenBoard.app` (with the Black & Yellow Imhotep Tech app icon), and links the agent command to `~/.local/bin/openboard`.
 `./build.sh --dmg` also writes `dist/ImhotepOpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
@@ -196,8 +197,8 @@ command and `mcp` as its only argument. It uses the same local database as the a
 Build both release artifacts locally on your MacBook without using GitHub Actions quota:
 
 ```bash
-./release.sh                     # builds dist/ImhotepOpenBoard-1.0.0.dmg & dist/ImhotepOpenBoard-1.0.0-android-arm64.apk
-VERSION=1.1.0 ./release.sh       # custom version
+./release.sh                     # builds dist/ImhotepOpenBoard-1.1.0.dmg & dist/ImhotepOpenBoard-1.1.0-android-arm64.apk
+VERSION=1.2.0 ./release.sh       # custom version
 ./release.sh --install           # also install the APK onto a connected phone via ADB
 ./release.sh --upload            # optionally upload to GitHub Releases via `gh`
 ```

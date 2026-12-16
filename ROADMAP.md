@@ -20,27 +20,27 @@
 
 ### Phase 1: Rust Core — Today & Encrypted Sync Engine — ✅ Completed
 - [x] Standalone `openboard-sync` crate (PBKDF2-HMAC-SHA256 + AES-256-GCM envelope, deterministic snapshots, deletion tombstones, 3-way field-level merge, conflict resolution engine).
-- [x] SQLite Migration #21 & #22 (`task.today_date`, `personal_task`, `sync_meta`, `sync_tombstone`) and Export format v15 (backward-compatible with v1–v14).
-- [x] UniFFI-exported Today APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
-- [x] 61 passing Rust tests, zero clippy warnings, clean macOS `./build.sh` release build.
+- [x] SQLite Migration #21, #22 & #23 (`task.today_date`, `personal_task`, `today_category`, `routine`, `sync_meta`, `sync_tombstone`) and Export format v16 (backward-compatible with v1–v15).
+- [x] UniFFI-exported Today, Categories & Routines APIs (`set_task_today`, `today_tasks`, `clear_carried_over_today`, `all_today_categories`, `create_today_category`, `all_routines`, `create_routine`, `apply_due_routines`) and sync state machine (`sync_status`, `sync_export_encrypted`, `sync_merge_remote`, `sync_pending_conflicts`, `sync_resolve_conflicts`, `sync_mark_pushed`, `sync_reset_state`).
+- [x] 151 passing Rust workspace tests, zero clippy warnings, clean macOS `./build.sh` release build.
 
 ### Phase 2: macOS App — Today Tab, GitHub Sync & Conflict UI — ✅ Completed
-- [x] Global **Today & My Tasks** view pinned in the sidebar (`⌘T`): standalone personal tasks stored in their own `personal_task` table (no project required) with inline quick-add, **Today / Tomorrow / Upcoming** tabs, and any-date scheduling that auto-surfaces in Today when its date arrives — alongside project tasks pulled into Today, **"From yesterday"** carryover badges, and a completed-today section.
+- [x] Global **Today & My Tasks** view pinned in the sidebar (`⌘T`): standalone personal tasks stored in their own `personal_task` table (no project required) with inline quick-add, **Today / Tomorrow / Upcoming / Routines** tabs, custom **Today Categories** manager + filter bar, recurring **Routines** (weekly, monthly, yearly) with pull-first sync deduplication, and any-date scheduling that auto-surfaces in Today when its date arrives — alongside project tasks pulled into Today, **"From yesterday"** carryover badges, and a completed-today section.
 - [x] Quick **Add to Today / Remove from Today** action on task cards, context menu, inspector panel, and create/edit sheet (`⇧⌘Y`).
 - [x] **Settings › Sync** tab: GitHub `owner/repo`, PAT & sync passphrase stored in macOS Keychain, Test Connection, Sync Now (`⇧⌘S`), and automatic background sync (launch, focus/activation, debounced ~8s after edits), plus compact sidebar status/conflict indicator.
 - [x] **Conflict Resolution Sheet** (registered in `AppModel.Presentation`) for side-by-side Local / Remote / Base / Custom resolution.
-- [x] **ImhotepOpenBoard v1.0.0 macOS Branding**: App bundle renamed to `ImhotepOpenBoard.app` (`com.imhoteptech.openboard`, version `1.0.0`) with the Black & Yellow Imhotep Tech logo (`assets/imhotep-openboard-logo.png`) baked into `AppIcon.icns` and shown in the Dock by default.
+- [x] **ImhotepOpenBoard v1.1.0 macOS Branding**: App bundle renamed to `ImhotepOpenBoard.app` (`com.imhoteptech.openboard`, version `1.1.0`) with the Black & Yellow Imhotep Tech logo (`assets/imhotep-openboard-logo.png`) baked into `AppIcon.icns` and shown in the Dock by default.
 
 ### Phase 3: Static Offline-First Web PWA (`web/`) — ✅ Completed
 - [x] `core/openboard-sync-wasm` (`wasm-bindgen` exports of `openboard-sync` built via `web/build-wasm.sh` into `web/src/wasm/`).
 - [x] Static React + TypeScript (Vite + `vite-plugin-pwa`) PWA with Service Worker + IndexedDB local storage (`web/src/db.ts`) and direct GitHub Contents API sync (`web/src/sync.ts`, deployable to GitHub Pages / Cloudflare Pages / Vercel with zero backend).
-- [x] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date scheduling + auto-surfacing + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes (Write / Preview), Search (`⌘K`), Labels & Modules filters, Settings › Sync (Dark & Light theme + JSON backup), and Conflict Resolution modal.
+- [x] Core v1 views: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Routines / Any-Date scheduling + Today categories + pull-first routine generation + project tasks in Today), Projects (Kanban Board + List), Task editor with Markdown notes (Write / Preview), Search (`⌘K`), Labels & Modules filters, Settings › Sync (Dark & Light theme + JSON backup), and Conflict Resolution modal.
 
 ### Phase 4: Native Android App (`android/`) — ✅ Completed
-- [x] Native Kotlin + Jetpack Compose + Material 3 app (`com.imhoteptech.openboard`, v1.0.0) backed by `openboard-core` via UniFFI Kotlin bindings (`android/build-rust.sh` cross-compiling `libopenboard_core.so` with NDK + `uniffi-bindgen`).
+- [x] Native Kotlin + Jetpack Compose + Material 3 app (`com.imhoteptech.openboard`, v1.1.0) backed by `openboard-core` via UniFFI Kotlin bindings (`android/build-rust.sh` cross-compiling `libopenboard_core.so` with NDK + `uniffi-bindgen`).
 - [x] Offline SQLite storage, Android Keystore (`EncryptedSharedPreferences`) for GitHub PAT & passphrase, WorkManager periodic background sync + resume/connectivity/debounced auto-sync.
 - [x] Adaptive Phone (bottom nav bar + compact top bar) & Tablet/Landscape (persistent macOS-style sidebar) layout with ImhotepOpenBoard Black & Yellow (`#FACC15` / `#EAB308`) Dark & Light themes and launcher icon.
-- [x] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Any-Date `DatePickerDialog` + auto-surfacing + project tasks in Today), Projects (List + horizontal Kanban Board + Labels & Modules filters), Task Detail sheet with Markdown notes (Write / Preview), Search, Settings & Encrypted GitHub Sync, and Conflict Resolution dialog.
+- [x] Core v1 screens: **Today & My Tasks** (standalone `personal_task` quick-add with Today / Tomorrow / Upcoming / Routines / Any-Date `DatePickerDialog` + Today categories + pull-first routine generation + project tasks in Today), Projects (List + horizontal Kanban Board + Labels & Modules filters), Task Detail sheet with Markdown notes (Write / Preview), Search, Settings & Encrypted GitHub Sync, and Conflict Resolution dialog.
 
 ---
 

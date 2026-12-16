@@ -17,7 +17,7 @@ cd "$here"
 
 name=OpenBoard
 app_name=ImhotepOpenBoard
-version=${VERSION:-1.0.0}
+version=${VERSION:-1.1.0}
 config=release
 [[ " $* " == *" --debug "* ]] && config=debug
 scratch="$HOME/Library/Developer/$name/build"

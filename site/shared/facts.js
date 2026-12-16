@@ -5,7 +5,7 @@
 window.FACTS = {
   name: "ImhotepOpenBoard",
   brand: "Imhotep Tech",
-  version: "1.0.0",
+  version: "1.1.0",
   macos: "macOS 15 or later",
   // Measured on the built macOS release DMG: the installed app, the agent command inside it included.
   appSize: "4.4 MB",

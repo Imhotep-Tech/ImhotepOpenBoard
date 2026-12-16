@@ -4,7 +4,7 @@
 #   - dist/ImhotepOpenBoard-<version>-android-arm64.apk
 #
 # Usage:
-#   ./release.sh                     # build both .dmg and .apk (default VERSION=1.0.0)
+#   ./release.sh                     # build both .dmg and .apk (default VERSION=1.1.0)
 #   VERSION=1.1.0 ./release.sh       # build with a custom version
 #   ./release.sh --install           # also install the APK onto a connected ADB phone
 #   ./release.sh --upload            # also upload dist/*.dmg & dist/*.apk to GitHub Release v<version> (requires `gh`)
@@ -12,7 +12,7 @@ set -euo pipefail
 here=${0:A:h}
 cd "$here"
 
-version=${VERSION:-1.0.0}
+version=${VERSION:-1.1.0}
 do_install=0
 do_upload=0
 for arg in "$@"; do
